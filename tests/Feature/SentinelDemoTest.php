@@ -1,0 +1,171 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\User;
+use Harryes\SentinelLog\Services\TwoFactorAuthenticationService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+class SentinelDemoTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // No real geolocation lookups from tests.
+        Http::fake(['*' => Http::response(['success' => false], 500)]);
+        $this->withoutVite();
+    }
+
+    private function user(bool $twoFactor = false): User
+    {
+        return User::create([
+            'name'                  => 'Test User',
+            'email'                 => 'test@example.com',
+            'password'              => 'password123',
+            'two_factor_secret'     => $twoFactor ? app(TwoFactorAuthenticationService::class)->generateSecret() : null,
+            'two_factor_enabled_at' => $twoFactor ? now() : null,
+        ]);
+    }
+
+    private function code(User $user): string
+    {
+        return app(TwoFactorAuthenticationService::class)->generateCode($user->fresh()->two_factor_secret);
+    }
+
+    public function test_login_and_logout(): void
+    {
+        $this->user();
+
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123'])
+            ->assertRedirect(route('dashboard'));
+        $this->get('/dashboard')->assertOk()->assertSee('Welcome, Test User');
+
+        $this->post('/logout')->assertRedirect('/');
+        $this->assertGuest();
+    }
+
+    public function test_wrong_passwords_are_throttled_for_that_account(): void
+    {
+        $this->user();
+
+        foreach (range(1, 4) as $i) {
+            $this->post('/login', ['email' => 'test@example.com', 'password' => 'wrong'])->assertSessionHasErrors('email');
+        }
+
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'wrong'])->assertStatus(429);
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123'])->assertStatus(429);
+        $this->assertGuest();
+    }
+
+    public function test_two_factor_challenge_with_an_authenticator_code(): void
+    {
+        $user = $this->user(twoFactor: true);
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
+
+        $this->get('/dashboard')->assertRedirect(route('two-factor.verify'));
+        $this->get('/two-factor/verify')->assertOk()->assertSee('Lost your phone?');
+
+        $this->post('/two-factor/verify', ['code' => '000000'])->assertSessionHasErrors('code');
+        $this->post('/two-factor/verify', ['code' => $this->code($user)])->assertRedirect(route('dashboard'));
+        $this->get('/dashboard')->assertOk();
+    }
+
+    public function test_two_factor_guesses_are_limited(): void
+    {
+        $user = $this->user(twoFactor: true);
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
+
+        foreach (range(1, 5) as $i) {
+            $this->post('/two-factor/verify', ['code' => '000000']);
+        }
+
+        $this->post('/two-factor/verify', ['code' => $this->code($user)])
+            ->assertSessionHasErrors(['code' => 'Too many attempts. Try again in 900 seconds.']);
+        $this->get('/dashboard')->assertRedirect(route('two-factor.verify'));
+    }
+
+    public function test_recovery_code_works_once(): void
+    {
+        $user  = $this->user(twoFactor: true);
+        $codes = app(TwoFactorAuthenticationService::class)->generateRecoveryCodes($user);
+
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
+        $this->post('/two-factor/recovery', ['recovery_code' => $codes[0]])
+            ->assertRedirect(route('dashboard'))
+            ->assertSessionHas('success', 'Signed in with a recovery code. 7 codes left.');
+        $this->get('/dashboard')->assertOk();
+
+        $this->post('/logout');
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
+        $this->post('/two-factor/recovery', ['recovery_code' => $codes[0]])->assertSessionHasErrors('recovery_code');
+        $this->get('/dashboard')->assertRedirect(route('two-factor.verify'));
+    }
+
+    public function test_setting_up_two_factor_shows_recovery_codes_once(): void
+    {
+        $user = $this->user();
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
+
+        $this->post('/two-factor/setup')->assertOk()->assertSee('Scan this QR code');
+        $secret = session('two_factor_setup_secret');
+        $this->assertNotEmpty($secret);
+
+        $this->post('/two-factor/setup', ['code' => '000000'])->assertSessionHasErrors('code');
+
+        $code = app(TwoFactorAuthenticationService::class)->generateCode($secret);
+        $this->post('/two-factor/setup', ['code' => $code])->assertRedirect(route('two-factor.setup'));
+
+        $this->assertNotNull($user->fresh()->two_factor_enabled_at);
+        $this->assertCount(8, session('recovery_codes'));
+        $codes = session('recovery_codes');
+        $this->get('/two-factor/setup')->assertOk()->assertSee('Your recovery codes')->assertSee($codes[0]);
+        $this->get('/two-factor/setup')->assertOk()->assertSee('Recovery codes left: 8')->assertDontSee($codes[0]);
+        $this->get('/dashboard')->assertOk();
+    }
+
+    public function test_disabling_two_factor_deletes_recovery_codes(): void
+    {
+        $user    = $this->user(twoFactor: true);
+        $service = app(TwoFactorAuthenticationService::class);
+        $service->generateRecoveryCodes($user);
+
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
+        $this->post('/two-factor/verify', ['code' => $this->code($user)]);
+        $this->delete('/two-factor/disable')->assertRedirect(route('dashboard'));
+
+        $this->assertNull($user->fresh()->two_factor_enabled_at);
+        $this->assertSame(0, $service->remainingRecoveryCodes($user));
+    }
+
+    public function test_sso_token_logs_in_once(): void
+    {
+        $this->user();
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
+        $token = $this->post('/sso/generate')->assertOk()->viewData('token');
+        $this->post('/logout');
+
+        $this->post('/sso/login', ['sso_token' => $token])->assertRedirect(route('dashboard'));
+        $this->assertAuthenticated();
+
+        $this->post('/logout');
+        $this->post('/sso/login', ['sso_token' => $token])->assertSessionHasErrors('sso');
+        $this->assertGuest();
+    }
+
+    public function test_dashboard_does_not_print_the_device_cookie(): void
+    {
+        $this->user();
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
+
+        $token = collect($this->app['cookie']->getQueuedCookies())
+            ->first(fn ($c) => str_starts_with($c->getName(), 'sentinel_device_token'))?->getValue();
+
+        $this->assertNotEmpty($token);
+        $this->get('/dashboard')->assertOk()->assertDontSee($token);
+    }
+}

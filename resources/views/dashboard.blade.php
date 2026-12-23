@@ -24,60 +24,27 @@
             <a href="{{ route('two-factor.setup') }}" class="btn btn-warning">
                 {{ auth()->user()->two_factor_enabled_at ? 'Manage 2FA' : 'Setup 2FA' }}
             </a>
-            <a href="{{ route('changelog') }}" class="btn btn-outline-primary">v0.1 → v0.2 Changelog</a>
+            <a href="{{ route('changelog') }}" class="btn btn-outline-primary">Changelog</a>
         </div>
     </div>
 
-    {{-- Device Recognition (v0.2.0) --}}
+    {{-- Device Recognition --}}
     <div class="card p-4 mb-4">
-        <h5 class="mb-3">
-            Current Device
-            <span class="badge bg-success ms-1" style="font-size:.7rem;">v0.2.0</span>
-        </h5>
+        <h5 class="mb-3">Current Device</h5>
         @php
-            $deviceToken = request()->cookie('sentinel_device_token');
             $logs = \Harryes\SentinelLog\Models\AuthenticationLog::where('authenticatable_id', auth()->id())
                 ->where('authenticatable_type', \App\Models\User::class)
-                ->whereNotNull('device_info')
                 ->latest('event_at')
                 ->take(5)
                 ->get();
-            $latestLog = $logs->first();
+            $info = optional($logs->firstWhere('device_info', '!=', null))->device_info ?? [];
+            $device = \Harryes\SentinelLog\Support\NotificationFormatter::device($info ?: ['browser' => request()->userAgent()]);
         @endphp
-
-        @if($deviceToken)
-            <div class="mb-2">
-                <small class="text-muted d-block mb-1">Device Token (HttpOnly cookie — visible only server-side)</small>
-                <code style="word-break:break-all;font-size:.78rem;">{{ $deviceToken }}</code>
-            </div>
-        @endif
-
-        @if($latestLog && ($info = $latestLog->device_info))
-            <div class="row g-2 mt-1" style="font-size:.85rem;">
-                @if(!empty($info['token']))
-                    <div class="col-12">
-                        <strong>Token from last log:</strong>
-                        <code style="word-break:break-all;">{{ $info['token'] }}</code>
-                    </div>
-                @endif
-                @if(!empty($info['platform']))
-                    <div class="col-sm-4"><strong>Platform:</strong> {{ $info['platform'] }}</div>
-                @endif
-                @if(!empty($info['browser']))
-                    <div class="col-sm-8">
-                        <strong>Browser UA:</strong>
-                        <span class="text-truncate d-inline-block" style="max-width:340px;" title="{{ $info['browser'] }}">
-                            {{ $info['browser'] }}
-                        </span>
-                    </div>
-                @endif
-                @if(!empty($info['hash']))
-                    <div class="col-12">
-                        <strong>Header hash:</strong> <code>{{ $info['hash'] }}</code>
-                    </div>
-                @endif
-            </div>
-        @endif
+        <p class="mb-1"><strong>Device:</strong> {{ $device }}</p>
+        <p class="text-muted mb-0" style="font-size:.85rem;">
+            The package recognises this browser by an HttpOnly <code>sentinel_device_token</code> cookie.
+            Its value is a secret, so it isn't shown here, and the database stores only a hash of it.
+        </p>
     </div>
 
     {{-- Recent Authentication Logs --}}
@@ -94,7 +61,6 @@
                             <th>Event</th>
                             <th>IP</th>
                             <th>Location</th>
-                            <th>Device token</th>
                             <th>When</th>
                         </tr>
                     </thead>
@@ -102,8 +68,6 @@
                         @foreach($logs as $log)
                             @php
                                 $loc  = $log->location  ?? [];
-                                $dev  = $log->device_info ?? [];
-                                $tok  = $dev['token'] ?? null;
                             @endphp
                             <tr>
                                 <td>
@@ -115,13 +79,6 @@
                                 <td>
                                     {{ $loc['city'] ?? '' }}
                                     @if(!empty($loc['country'])), {{ $loc['country'] }}@endif
-                                </td>
-                                <td>
-                                    @if($tok)
-                                        <code title="{{ $tok }}">{{ substr($tok, 0, 8) }}…</code>
-                                    @else
-                                        <span class="text-muted">—</span>
-                                    @endif
                                 </td>
                                 <td>{{ $log->event_at?->diffForHumans() ?? '—' }}</td>
                             </tr>

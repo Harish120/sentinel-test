@@ -9,16 +9,17 @@ It exercises every major feature so you can see real behaviour rather than readi
 
 | Feature | Where to see it |
 |---------|----------------|
-| Login / logout event logging | Dashboard → Recent Auth Logs |
-| Brute-force protection | Login page — attempt counter after a failed login |
+| Login / logout event logging | Dashboard → Recent Authentication Logs |
+| Brute-force protection | Login page: after 5 wrong passwords for one account, that account is throttled from your IP (HTTP 429) |
 | Device recognition (HttpOnly cookie) | Dashboard → Current Device panel |
 | Location verification (verify / deny email links) | Triggered on first login from a new city |
 | Two-factor authentication (TOTP) | Dashboard → Setup 2FA |
+| 2FA recovery codes | Shown once when you turn on 2FA, used on the verify page |
 | SSO token generation & login | Dashboard → Generate SSO Token |
 | Geo-fencing | Enable via `SENTINEL_LOG_GEO_FENCING_ENABLED=true` |
-| Session hijacking detection | Automatic — logged under auth events |
-| Daily pruning scheduler | `routes/console.php` |
-| v0.1 → v0.2 upgrade notes | `/changelog` route |
+| Session hijacking detection | Automatic: a session cookie used from another browser is logged out |
+| Daily cleanup | `routes/console.php` |
+| Upgrade notes | `/changelog` route |
 
 ---
 
@@ -57,7 +58,7 @@ Default demo credentials (see `database/seeders/DatabaseSeeder.php`):
 ## Package version
 
 ```json
-"harryes/laravel-sentinellog": "^0.2.1"
+"harryes/laravel-sentinellog": "^1.3"
 ```
 
 ---
@@ -105,25 +106,26 @@ class User extends Authenticatable implements TwoFactorAuthenticatable, Notifiab
 php artisan migrate
 ```
 
-The package ships six migrations:
+The package's migrations create these tables:
 
 | Table | Purpose |
 |-------|---------|
 | `authentication_logs` | Every login / logout / failed event |
 | `sentinel_sessions` | Active session tracking |
-| `blocked_ips` | Brute-force blocks |
-| `sso_tokens` | SSO one-time tokens |
-| `location_verifications` | Pending verify / deny email tokens *(new in v0.2)* |
-| Users table columns | `two_factor_secret`, `two_factor_enabled_at` |
+| `sentinel_blocked_ips` | IPs blocked for password spraying |
+| `sentinel_sso_tokens` | SSO one-time tokens (stored as hashes) |
+| `location_verifications` | Pending verify / deny email links |
+| `sentinel_recovery_codes` | Unused 2FA recovery codes (stored as hashes) *(new in v1.3)* |
+| Users table columns | `two_factor_secret` (TEXT), `two_factor_enabled_at` |
 
 ### 3. Middleware
 
-The package registers both middleware aliases unconditionally (fixed in v0.2.1).
-Add them to any route group — they pass through safely when the feature is disabled:
+The package registers its middleware aliases unconditionally. Add them to any route group;
+they pass through safely when the feature is disabled:
 
 ```php
 Route::middleware(['auth', 'sentinel-log.geofence', 'sentinel-log.2fa'])->group(function () {
-    // protected routes
+    // protected routes, including the 2FA verify and setup pages
 });
 ```
 
@@ -134,44 +136,79 @@ Route::get('/two-factor/verify', ...)->name('two-factor.verify');
 Route::get('/two-factor/setup',  ...)->name('two-factor.setup');
 ```
 
+The middleware never redirects a page to itself, and lets through routes whose names start
+with `two-factor.verify.` (like `two-factor.verify.code`), so the verify pages can live inside
+the protected group.
+
 ### 4. Two-factor verify route
 
-The `sentinel-log.2fa` middleware redirects to `two-factor.verify` when a user has 2FA
-set up but hasn't completed the TOTP challenge this session. The route must set the
-`2fa_verified` session key on success:
+The `sentinel-log.2fa` middleware sends users who have 2FA turned on to `two-factor.verify`
+until they pass the challenge. Check the code with `attempt()`:
 
 ```php
-Route::post('/two-factor/verify', function (TwoFactorAuthenticationService $twoFactor) {
-    if ($twoFactor->verifyCode(Auth::user()->two_factor_secret, request('code'))) {
-        session(['2fa_verified' => true]);
+Route::post('/two-factor/verify', function (Request $request, TwoFactorAuthenticationService $twoFactor) {
+    if ($twoFactor->attempt($request->user(), (string) $request->input('code'))) {
+        return redirect()->intended(route('dashboard'));
+    }
+
+    return back()->withErrors(['code' => 'Invalid 2FA code']);
+})->name('two-factor.verify.code');
+```
+
+`attempt()` limits wrong guesses (5 per 15 minutes by default) and marks the session as
+verified for that user only.
+
+> **Upgrading from v0.x or v1.1?** Don't use `verifyCode()` plus `session(['2fa_verified' => true])`
+> any more. Up to v1.1.0 that let a 2FA pass on one account carry over to another account, and it
+> never limited guesses.
+
+### 5. Recovery codes *(new in v1.3)*
+
+Create codes when a user turns on 2FA, and show them once:
+
+```php
+$codes = $twoFactor->generateRecoveryCodes($user);
+```
+
+Accept one on the verify page:
+
+```php
+Route::post('/two-factor/recovery', function (Request $request, TwoFactorAuthenticationService $twoFactor) {
+    if ($twoFactor->attemptRecoveryCode($request->user(), (string) $request->input('recovery_code'))) {
         return redirect()->route('dashboard');
     }
-    return back()->withErrors(['code' => 'Invalid 2FA code']);
-})->middleware('auth');
+
+    return back()->withErrors(['recovery_code' => 'Invalid recovery code']);
+})->name('two-factor.verify.recovery');
 ```
 
-### 5. Scheduler — daily pruning
+Each code works once. Call `deleteRecoveryCodes($user)` when the user turns 2FA off.
 
-Add to `routes/console.php` (or your `Console/Kernel.php`):
+### 6. Scheduler: daily cleanup
+
+Add to `routes/console.php`:
 
 ```php
-use Harryes\SentinelLog\Models\AuthenticationLog;
-use Harryes\SentinelLog\Services\BruteForceProtectionService;
-use Harryes\SentinelLog\Services\LocationVerificationService;
-
-Schedule::call(fn () => AuthenticationLog::pruneOlderThan())->daily();
-Schedule::call(fn () => app(BruteForceProtectionService::class)->pruneExpired())->daily();
-Schedule::call(fn () => app(LocationVerificationService::class)->pruneExpired())->daily();
+Schedule::command('sentinel-log:prune')->daily();
 ```
 
-### 6. Key config options (`config/sentinel-log.php`)
+It removes old authentication logs, expired location checks, IP blocks, stale sessions and SSO tokens.
+
+### 7. Key config options (`config/sentinel-log.php`)
 
 ```php
+// This demo allows 3 sessions per user (package default: 5).
+'sessions' => [
+    'max_active' => 3,
+],
+
 'two_factor' => [
-    'enabled'      => env('SENTINEL_LOG_2FA_ENABLED', false),
-    'required'     => env('SENTINEL_LOG_2FA_REQUIRED', false), // force all users to set up 2FA
-    'setup_route'  => 'two-factor.setup',
-    'verify_route' => 'two-factor.verify',
+    'enabled'       => env('SENTINEL_LOG_2FA_ENABLED', false),
+    'required'      => env('SENTINEL_LOG_2FA_REQUIRED', false), // force all users to set up 2FA
+    'setup_route'   => 'two-factor.setup',
+    'verify_route'  => 'two-factor.verify',
+    'max_attempts'  => 5,  // wrong codes before a 15-minute lockout
+    'decay_minutes' => 15,
 ],
 
 'geo_provider_url' => env('SENTINEL_LOG_GEO_PROVIDER_URL', 'https://ipwho.is'),
@@ -182,7 +219,7 @@ Schedule::call(fn () => app(LocationVerificationService::class)->pruneExpired())
 ],
 ```
 
-### 7. Customising location verification views (optional)
+### 8. Customising location verification views (optional)
 
 The package serves its own Blade views for the verify/deny confirmation pages — no
 publishing required. If you want to customise them:
@@ -204,13 +241,17 @@ Views are published to `resources/views/sentinel-log/location/`.
 | `SENTINEL_LOG_2FA_REQUIRED` | `false` | Force all users to configure 2FA |
 | `SENTINEL_LOG_NOTIFY_NEW_DEVICE` | `true` | Email on new device login |
 | `SENTINEL_LOG_NOTIFY_FAILED_ATTEMPT` | `true` | Email after repeated failures |
-| `SENTINEL_LOG_BRUTE_FORCE_ENABLED` | `true` | Block IPs after threshold failures |
+| `SENTINEL_LOG_BRUTE_FORCE_ENABLED` | `true` | Throttle repeated failed logins |
+| `SENTINEL_LOG_BRUTE_FORCE_IP_THRESHOLD` | `50` | Failures from one IP before the whole IP is blocked |
 | `SENTINEL_LOG_GEO_FENCING_ENABLED` | `false` | Block logins outside allowed countries |
 | `SENTINEL_LOG_GEO_FENCING_ALLOWED_COUNTRIES` | `United States,Canada` | Comma-separated list |
 | `SENTINEL_LOG_GEO_PROVIDER_URL` | `https://ipwho.is` | Geolocation API base URL |
 | `SENTINEL_LOG_LOCATION_VERIFICATION_ENABLED` | `true` | Send verify/deny emails on new location |
-| `SENTINEL_LOG_SSO_ENABLED` | `false` | Enable SSO token flow |
+| `SENTINEL_LOG_SSO_ENABLED` | `false` | Log SSO logins as `sso_login` |
+| `SENTINEL_LOG_SSO_CLIENT_ID` | `default_client` | Client ID SSO tokens are issued for |
+| `SENTINEL_LOG_SSO_TOKEN_TTL_MINUTES` | `5` | Minutes an SSO token stays valid |
 | `SENTINEL_LOG_SESSIONS_ENABLED` | `true` | Track and limit active sessions |
+| `SENTINEL_LOG_PRUNE_DAYS` | `30` | Days of authentication logs to keep |
 
 ---
 

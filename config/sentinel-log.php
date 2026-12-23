@@ -3,147 +3,175 @@
 declare(strict_types=1);
 
 return [
-
-    /*
-    |--------------------------------------------------------------------------
-    | Global Toggle
-    |--------------------------------------------------------------------------
-    */
-    'enabled'    => env('SENTINEL_LOG_ENABLED', true),
-    'table_name' => 'authentication_logs',
-
-    /*
-    |--------------------------------------------------------------------------
-    | Tracked Events
-    |--------------------------------------------------------------------------
-    */
+    'enabled' => env('SENTINEL_LOG_ENABLED', true),
     'events' => [
-        'login'  => true,
+        'login' => true,
         'logout' => true,
         'failed' => true,
     ],
-
-    /*
-    |--------------------------------------------------------------------------
-    | Log Pruning
-    |--------------------------------------------------------------------------
-    */
+    'table_name' => 'authentication_logs',
+    // Used by the `sentinel-log:prune` command; schedule it daily. Logs hold
+    // IP addresses, locations and attacker-supplied headers, so keep them
+    // only as long as you need them. With `enabled` false the command
+    // deletes nothing.
     'prune' => [
-        'enabled' => true,
-        'days'    => 30,
+        'enabled' => env('SENTINEL_LOG_PRUNE_ENABLED', true),
+        'days' => env('SENTINEL_LOG_PRUNE_DAYS', 30),
     ],
-
-    /*
-    |--------------------------------------------------------------------------
-    | Notifications
-    |--------------------------------------------------------------------------
-    */
     'notifications' => [
         'new_device' => [
-            'enabled'   => env('SENTINEL_LOG_NOTIFY_NEW_DEVICE', true),
-            'channels'  => ['mail'],
+            'enabled' => env('SENTINEL_LOG_NOTIFY_NEW_DEVICE', true),
+            'channels' => ['mail'],
             'threshold' => 1,
         ],
         'failed_attempt' => [
-            'enabled'   => env('SENTINEL_LOG_NOTIFY_FAILED_ATTEMPT', true),
-            'channels'  => ['mail'],
+            'enabled' => env('SENTINEL_LOG_NOTIFY_FAILED_ATTEMPT', true),
+            'channels' => ['mail'],
             'threshold' => 3,
-            'window'    => 60,
+            'window' => 60,
         ],
         'session_hijacking' => [
-            'enabled'  => env('SENTINEL_LOG_NOTIFY_HIJACKING', true),
+            'enabled' => env('SENTINEL_LOG_NOTIFY_HIJACKING', true),
             'channels' => ['mail'],
         ],
     ],
-
-    /*
-    |--------------------------------------------------------------------------
-    | Two-Factor Authentication
-    |--------------------------------------------------------------------------
-    | required    — force every TwoFactorAuthenticatable user to set up 2FA.
-    | setup_route — named route the middleware redirects to when 2FA is not yet
-    |               configured for the user.
-    | verify_route — named route for the TOTP challenge after each login.
-    |                The middleware redirects here when 2FA is set up but the
-    |                '2fa_verified' session key is absent.
-    |--------------------------------------------------------------------------
-    */
     'two_factor' => [
         'enabled'      => env('SENTINEL_LOG_2FA_ENABLED', false),
-        'required'     => env('SENTINEL_LOG_2FA_REQUIRED', false),
+        'required'     => env('SENTINEL_LOG_2FA_REQUIRED', false), // force all TwoFactorAuthenticatable users to set up 2FA
         'middleware'   => 'sentinel-log.2fa',
-        'setup_route'  => 'two-factor.setup',
-        'verify_route' => 'two-factor.verify',
+        'setup_route'  => env('SENTINEL_LOG_2FA_SETUP_ROUTE', 'two-factor.setup'),
+        'verify_route' => env('SENTINEL_LOG_2FA_VERIFY_ROUTE', 'two-factor.verify'), // route for TOTP code challenge
+        // Wrong codes allowed per user within `decay_minutes` before
+        // TwoFactorAuthenticationService::attempt() refuses all codes until the
+        // window passes. Stops brute-forcing the 1,000,000 possible codes.
+        'max_attempts'  => env('SENTINEL_LOG_2FA_MAX_ATTEMPTS', 5),
+        'decay_minutes' => env('SENTINEL_LOG_2FA_DECAY_MINUTES', 15),
     ],
-
-    /*
-    |--------------------------------------------------------------------------
-    | Session Management
-    |--------------------------------------------------------------------------
-    */
     'sessions' => [
-        'enabled'    => env('SENTINEL_LOG_SESSIONS_ENABLED', true),
-        'max_active' => 3,
+        'enabled' => env('SENTINEL_LOG_SESSIONS_ENABLED', true),
+        // Concurrent sessions per user. Only sessions active within your
+        // session.lifetime count, so expired ones never hold a slot.
+        'max_active' => 3, // this demo allows 3 sessions per user (package default: 5)
+        // Adds the TrackSessionActivity middleware to the `web` group. It
+        // refreshes last_activity and enforces revocation ("deny this login").
+        // If you disable this, apply the 'sentinel-log.sessions' middleware alias
+        // to your authenticated routes yourself.
+        'track_activity' => env('SENTINEL_LOG_SESSIONS_TRACK_ACTIVITY', true),
+        // Minimum seconds between last_activity writes for one session.
+        'touch_interval' => 60,
+        // Hijacking detection on every request (needs track_activity). Each
+        // session is bound to the device cookie it logged in with; a stolen
+        // session cookie used from another browser does not carry it.
+        'device_binding' => env('SENTINEL_LOG_SESSIONS_DEVICE_BINDING', true),
+        // What to do on a mismatch: 'logout' revokes the session everywhere and
+        // alerts the user; 'notify' only alerts. Either way it is logged as
+        // `hijacking_detected`, once per session.
+        'binding_action' => env('SENTINEL_LOG_SESSIONS_BINDING_ACTION', 'logout'),
     ],
-
-    /*
-    |--------------------------------------------------------------------------
-    | Brute-Force Protection
-    |--------------------------------------------------------------------------
-    */
     'brute_force' => [
-        'enabled'        => env('SENTINEL_LOG_BRUTE_FORCE_ENABLED', true),
-        'threshold'      => 5,
-        'window'         => 15,
+        'enabled' => env('SENTINEL_LOG_BRUTE_FORCE_ENABLED', true),
+        // Failed attempts against ONE account from ONE IP (or IPv6 network)
+        // within `window` minutes before that account is throttled (HTTP 429)
+        // for that IP. Other users on the same IP are not affected.
+        'threshold' => 5,
+        'window' => 15,
+        // Failed attempts from one IP across ANY accounts within `window`
+        // minutes before the whole IP is blocked for `block_duration` hours.
+        // Catches password spraying. Kept well above `threshold` so a shared
+        // office or carrier IP is not locked out by a few typos.
+        'ip_threshold' => env('SENTINEL_LOG_BRUTE_FORCE_IP_THRESHOLD', 50),
         'block_duration' => 24,
+        // IPv6 clients usually control a whole /64, so they are counted and
+        // blocked per network rather than per address.
+        'ipv6_prefix' => 64,
+        // IPs or CIDR ranges that are never IP-blocked (e.g. your office or VPN
+        // egress). The per-account throttle still applies to them.
+        'allowlist' => array_values(array_filter(explode(',', (string) env('SENTINEL_LOG_BRUTE_FORCE_ALLOWLIST', '')))),
     ],
+    'geo_test_ip' => env('SENTINEL_LOG_GEO_TEST_IP', null),
 
-    /*
-    |--------------------------------------------------------------------------
-    | Geolocation
-    |--------------------------------------------------------------------------
-    | geo_provider_url — base URL of the geolocation provider; the package
-    |                    appends /{ip} automatically. Must return JSON with
-    |                    keys: success, country, city, latitude, longitude, ip.
-    |                    Default: ipwho.is (free, HTTPS, no API key required).
-    |--------------------------------------------------------------------------
-    */
-    'geo_test_ip'      => env('SENTINEL_LOG_GEO_TEST_IP', null),
+    // Base URL of the geolocation provider. The package appends /{ip} to this URL.
+    // Default uses ipwho.is — free, HTTPS, no API key required.
+    // Custom providers must return JSON with: success (bool), country, city, latitude, longitude, ip.
     'geo_provider_url' => env('SENTINEL_LOG_GEO_PROVIDER_URL', 'https://ipwho.is'),
-
+    // Lookups run synchronously during login, so keep them short. A slow or
+    // unreachable provider must never tie up your PHP workers.
+    'geo_timeout' => env('SENTINEL_LOG_GEO_TIMEOUT', 2),                 // seconds, whole request
+    'geo_connect_timeout' => env('SENTINEL_LOG_GEO_CONNECT_TIMEOUT', 1), // seconds, TCP/TLS connect
+    // How long a failed lookup is remembered for an IP before it is retried.
+    'geo_failure_cache_seconds' => 300,
+    // After this many failed lookups within a minute, stop calling the provider
+    // for `geo_circuit_cooldown` seconds. Locations are "Unknown" meanwhile.
+    'geo_circuit_threshold' => 5,
+    'geo_circuit_cooldown' => 60,
     'geo_fencing' => [
-        'enabled'           => env('SENTINEL_LOG_GEO_FENCING_ENABLED', false),
-        'allowed_countries' => array_values(array_filter(
-            explode(',', env('SENTINEL_LOG_GEO_FENCING_ALLOWED_COUNTRIES', 'United States,Canada'))
-        )),
+        'enabled' => env('SENTINEL_LOG_GEO_FENCING_ENABLED', false),
+        'allowed_countries' => array_values(array_filter(explode(',', env('SENTINEL_LOG_GEO_FENCING_ALLOWED_COUNTRIES', 'United States,Canada')))),
+        // Whether to block logins whose country could not be determined (provider
+        // down, rate limited, or circuit breaker open). true = fail closed (safer,
+        // but an outage blocks everyone); false = fail open.
+        'block_unknown' => env('SENTINEL_LOG_GEO_FENCING_BLOCK_UNKNOWN', true),
     ],
-
-    /*
-    |--------------------------------------------------------------------------
-    | SSO
-    |--------------------------------------------------------------------------
-    */
     'sso' => [
-        'enabled'        => env('SENTINEL_LOG_SSO_ENABLED', false),
-        'client_id'      => env('SENTINEL_LOG_SSO_CLIENT_ID', 'default_client'),
-        'token_lifetime' => 24,
+        'enabled' => env('SENTINEL_LOG_SSO_ENABLED', false),
+        'client_id' => env('SENTINEL_LOG_SSO_CLIENT_ID', 'default_client'),
+        // Minutes an SSO token stays valid. Tokens are single-use and only
+        // need to survive one redirect, so keep this short.
+        'token_ttl_minutes' => env('SENTINEL_LOG_SSO_TOKEN_TTL_MINUTES', 5),
     ],
 
-    /*
-    |--------------------------------------------------------------------------
-    | Location Verification (new in v0.2.0)
-    |--------------------------------------------------------------------------
-    | Sends verify/deny email links when a login is detected from a new
-    | location. GET links show a confirmation page; POST links act.
-    | token_ttl — minutes until verify/deny links expire (default 30).
-    |--------------------------------------------------------------------------
-    */
     'location_verification' => [
-        'enabled'               => env('SENTINEL_LOG_LOCATION_VERIFICATION_ENABLED', true),
-        'channels'              => ['mail'],
-        'token_ttl'             => 30,
+        'enabled' => env('SENTINEL_LOG_LOCATION_VERIFICATION_ENABLED', true),
+        'channels' => ['mail'],
+        'token_ttl' => 30, // Minutes until the verify/deny links expire
         'redirect_after_verify' => '/',
-        'redirect_after_deny'   => '/',
+        'redirect_after_deny' => '/',
     ],
 
+    // Optional chat channels. Mail keeps working with zero setup, these only turn
+    // on when you add their name to a notification's channels array above and
+    // fill in the settings below. No extra composer packages needed, all of them
+    // just take a plain HTTP POST.
+    //
+    // Per-user destinations returned by routeNotificationForSlack() etc. may
+    // come from user input, so they must use https, resolve only to public
+    // IPs, and match `allowed_hosts` when it is set. That blocks SSRF to
+    // internal services or cloud metadata. Empty `allowed_hosts` means any
+    // public host. The `webhook_url` values below come from you and are trusted.
+    'channels' => [
+        'slack' => [
+            'webhook_url' => env('SENTINEL_LOG_SLACK_WEBHOOK_URL'),
+            'timeout' => env('SENTINEL_LOG_SLACK_TIMEOUT', 3),
+            'allowed_hosts' => ['hooks.slack.com'],
+        ],
+        'discord' => [
+            'webhook_url' => env('SENTINEL_LOG_DISCORD_WEBHOOK_URL'),
+            'timeout' => env('SENTINEL_LOG_DISCORD_TIMEOUT', 3),
+            'allowed_hosts' => ['discord.com', 'discordapp.com', '*.discord.com'],
+        ],
+        'teams' => [
+            'webhook_url' => env('SENTINEL_LOG_TEAMS_WEBHOOK_URL'),
+            'timeout' => env('SENTINEL_LOG_TEAMS_TIMEOUT', 3),
+            // Teams URLs vary (*.webhook.office.com, Power Automate on
+            // *.logic.azure.com, ...); restrict this if you know yours.
+            'allowed_hosts' => [],
+        ],
+        // Telegram needs a bot token and the chat id to post into instead of a
+        // single webhook URL. Message @BotFather to create a bot and get a token,
+        // then message your bot once and check https://api.telegram.org/bot<token>/getUpdates
+        // to find the chat id.
+        'telegram' => [
+            'bot_token' => env('SENTINEL_LOG_TELEGRAM_BOT_TOKEN'),
+            'chat_id' => env('SENTINEL_LOG_TELEGRAM_CHAT_ID'),
+            'timeout' => env('SENTINEL_LOG_TELEGRAM_TIMEOUT', 3),
+        ],
+        // A catch-all for anything else, PagerDuty, Zapier, n8n, or your own
+        // endpoint. Add 'webhook' to a notification's channels array and it will
+        // POST that notification's normal database payload (toArray()) here.
+        'webhook' => [
+            'webhook_url' => env('SENTINEL_LOG_WEBHOOK_URL'),
+            'timeout' => env('SENTINEL_LOG_WEBHOOK_TIMEOUT', 3),
+            'allowed_hosts' => [],
+        ],
+    ],
 ];
