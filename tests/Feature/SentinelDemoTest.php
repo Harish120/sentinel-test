@@ -170,6 +170,12 @@ class SentinelDemoTest extends TestCase
         $this->get('/dashboard')->assertOk()->assertDontSee($token);
     }
 
+    /** As if the user had just confirmed their password on /confirm-password. */
+    private function confirmPassword(): void
+    {
+        $this->withSession(['auth.password_confirmed_at' => time()]);
+    }
+
     private function otherDevice(User $user, string $id = 'other-device-session', string $ip = '203.0.113.9'): SentinelSession
     {
         return SentinelSession::create([
@@ -204,6 +210,7 @@ class SentinelDemoTest extends TestCase
         $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
         $other = $this->otherDevice($user);
 
+        $this->confirmPassword();
         $this->from('/sessions')->delete('/sessions/' . $other->reference)
             ->assertRedirect('/sessions')
             ->assertSessionHas('success', 'That device was signed out.');
@@ -219,6 +226,7 @@ class SentinelDemoTest extends TestCase
         $theirs   = $this->otherDevice($stranger);
 
         $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
+        $this->confirmPassword();
         $this->delete('/sessions/' . $theirs->reference)->assertNotFound();
 
         $this->assertDatabaseHas('sentinel_sessions', ['session_id' => 'other-device-session']);
@@ -231,6 +239,7 @@ class SentinelDemoTest extends TestCase
         $this->otherDevice($user, 'first-other');
         $this->otherDevice($user, 'second-other');
 
+        $this->confirmPassword();
         $this->from('/sessions')->delete('/sessions')
             ->assertSessionHas('success', 'Signed out of 2 other sessions.');
 
@@ -280,5 +289,56 @@ class SentinelDemoTest extends TestCase
         $names = array_column(app(\App\Support\SecurityEventLog::class)->recent($user), 'name');
         $this->assertNotContains('SessionHijacked', $names);
         $this->get('/dashboard')->assertOk()->assertDontSee('SessionHijacked');
+    }
+
+    public function test_signing_out_a_device_asks_for_the_password_first(): void
+    {
+        $user  = $this->user();
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
+        $other = $this->otherDevice($user);
+
+        $this->from('/sessions')->delete('/sessions/' . $other->reference)
+            ->assertRedirect(route('password.confirm'));
+        $this->from('/sessions')->delete('/sessions')
+            ->assertRedirect(route('password.confirm'));
+
+        $this->assertDatabaseHas('sentinel_sessions', ['session_id' => 'other-device-session']);
+    }
+
+    public function test_confirming_the_password_returns_to_the_sessions_page(): void
+    {
+        $user  = $this->user();
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
+        $other = $this->otherDevice($user);
+
+        $this->from('/sessions')->delete('/sessions/' . $other->reference);
+        $this->get('/confirm-password')->assertOk()->assertSee('Confirm your password');
+
+        $this->from('/confirm-password')->post('/confirm-password', ['password' => 'wrong'])
+            ->assertSessionHasErrors('password');
+        $this->post('/confirm-password', ['password' => 'password123'])
+            ->assertRedirect('/sessions');
+
+        $this->from('/sessions')->delete('/sessions/' . $other->reference)
+            ->assertRedirect('/sessions')
+            ->assertSessionHas('success', 'That device was signed out.');
+        $this->assertDatabaseMissing('sentinel_sessions', ['session_id' => 'other-device-session']);
+    }
+
+    public function test_password_confirmation_guesses_are_limited(): void
+    {
+        $this->user();
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
+
+        foreach (range(1, 5) as $i) {
+            $this->post('/confirm-password', ['password' => 'wrong'])->assertSessionHasErrors('password');
+        }
+
+        $this->post('/confirm-password', ['password' => 'password123'])->assertStatus(429);
+    }
+
+    public function test_confirm_password_page_needs_a_signed_in_user(): void
+    {
+        $this->get('/confirm-password')->assertRedirect(route('login'));
     }
 }
