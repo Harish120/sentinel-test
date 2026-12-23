@@ -24,8 +24,34 @@
             <a href="{{ route('two-factor.setup') }}" class="btn btn-warning">
                 {{ auth()->user()->two_factor_enabled_at ? 'Manage 2FA' : 'Setup 2FA' }}
             </a>
+            <a href="{{ route('sessions.index') }}" class="btn btn-primary">Active Sessions</a>
             <a href="{{ route('changelog') }}" class="btn btn-outline-primary">Changelog</a>
         </div>
+    </div>
+
+    {{-- Security events, recorded by App\Support\SecurityEventLog --}}
+    @php
+        $securityEvents = app(\App\Support\SecurityEventLog::class)->recent(auth()->user());
+    @endphp
+    <div class="card p-4 mb-4">
+        <h5 class="mb-1">Recent Security Events</h5>
+        <p class="text-muted" style="font-size:.85rem;">
+            SentinelLog dispatches a Laravel event when something needs attention.
+            This demo listens for all of them and lists the ones about your account here.
+        </p>
+        @if(empty($securityEvents))
+            <p class="text-muted mb-0">None yet. Try six wrong 2FA codes in a row, or sign in with a recovery code.</p>
+        @else
+            <ul class="list-group list-group-flush" style="font-size:.88rem;">
+                @foreach($securityEvents as $event)
+                    <li class="list-group-item px-0">
+                        <span class="badge bg-danger me-1">{{ $event['name'] }}</span>
+                        {{ $event['details'] }}
+                        <span class="text-muted">· {{ \Illuminate\Support\Carbon::parse($event['at'])->diffForHumans() }}</span>
+                    </li>
+                @endforeach
+            </ul>
+        @endif
     </div>
 
     {{-- Device Recognition --}}

@@ -18,6 +18,8 @@ It exercises every major feature so you can see real behaviour rather than readi
 | SSO token generation & login | Dashboard → Generate SSO Token |
 | Geo-fencing | Enable via `SENTINEL_LOG_GEO_FENCING_ENABLED=true` |
 | Session hijacking detection | Automatic: a session cookie used from another browser is logged out |
+| Active sessions (sign out other devices) | Dashboard → Active Sessions |
+| Security events | Dashboard → Recent Security Events |
 | Daily cleanup | `routes/console.php` |
 | Upgrade notes | `/changelog` route |
 
@@ -58,7 +60,7 @@ Default demo credentials (see `database/seeders/DatabaseSeeder.php`):
 ## Package version
 
 ```json
-"harryes/laravel-sentinellog": "^1.3"
+"harryes/laravel-sentinellog": "^1.4"
 ```
 
 ---
@@ -184,7 +186,59 @@ Route::post('/two-factor/recovery', function (Request $request, TwoFactorAuthent
 
 Each code works once. Call `deleteRecoveryCodes($user)` when the user turns 2FA off.
 
-### 6. Scheduler: daily cleanup
+### 6. Active sessions page *(new in v1.4)*
+
+`SessionTrackingService` lists a user's signed-in devices and signs them out:
+
+```php
+Route::get('/sessions', fn (SessionTrackingService $sessions) => view('sessions', [
+    'sessions' => $sessions->activeSessions(auth()->user()),
+]))->name('sessions.index');
+
+Route::delete('/sessions/{reference}', function (string $reference, SessionTrackingService $sessions) {
+    abort_unless($sessions->revokeSession(auth()->user(), $reference), 404);
+
+    return back();
+})->name('sessions.destroy');
+
+Route::delete('/sessions', function (SessionTrackingService $sessions) {
+    $sessions->revokeOtherSessions(auth()->user());
+
+    return back();
+})->name('sessions.destroy-others');
+```
+
+Each session has `device`, `ip_address`, `location`, `last_activity`, `is_current` and a
+`reference` for the sign-out button. The real session ID is never shown. A signed-out device
+is logged out on its next request.
+
+In a real app, add `password.confirm` to the two sign-out routes. The demo has no
+password-confirm screen, so it leaves that out.
+
+### 7. Security events *(new in v1.4)*
+
+Every event implements `Harryes\SentinelLog\Events\SecurityEvent`, so one listener receives
+them all. This demo registers one in `AppServiceProvider`:
+
+```php
+Event::listen(SecurityEvent::class, [SecurityEventLog::class, 'record']);
+```
+
+`app/Support/SecurityEventLog.php` keeps each user's last 10 events in the cache for the
+dashboard. In a real app you might post to Slack, page someone, or open a ticket instead.
+
+| Event | When |
+|-------|------|
+| `AccountThrottled` | An account hits the wrong-password limit from one IP |
+| `IpBlocked` | An IP is blocked for trying many accounts |
+| `GeoFenceBlocked` | A request comes from a country that isn't allowed |
+| `TwoFactorLockedOut` | Too many wrong 2FA codes |
+| `RecoveryCodeUsed` | A recovery code is used (with how many are left) |
+| `NewDeviceDetected` | A sign-in from a device not seen before |
+| `SessionHijacked` | A session cookie is used from another browser |
+| `LocationLoginDenied` | The user clicks "this wasn't me" in a location email |
+
+### 8. Scheduler: daily cleanup
 
 Add to `routes/console.php`:
 
@@ -194,7 +248,7 @@ Schedule::command('sentinel-log:prune')->daily();
 
 It removes old authentication logs, expired location checks, IP blocks, stale sessions and SSO tokens.
 
-### 7. Key config options (`config/sentinel-log.php`)
+### 9. Key config options (`config/sentinel-log.php`)
 
 ```php
 // This demo allows 3 sessions per user (package default: 5).
@@ -219,7 +273,7 @@ It removes old authentication logs, expired location checks, IP blocks, stale se
 ],
 ```
 
-### 8. Customising location verification views (optional)
+### 10. Customising location verification views (optional)
 
 The package serves its own Blade views for the verify/deny confirmation pages — no
 publishing required. If you want to customise them:
