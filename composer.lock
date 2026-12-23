@@ -1076,16 +1076,16 @@
         },
         {
             "name": "harryes/laravel-sentinellog",
-            "version": "v1.4.0",
+            "version": "v1.4.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/Harish120/laravel-sentinellog.git",
-                "reference": "91ad05c304cb3f55872cd2265edfa204deec3637"
+                "reference": "cf816ad82a2a57c43fc9b9d5006f7314b92d25d2"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/Harish120/laravel-sentinellog/zipball/91ad05c304cb3f55872cd2265edfa204deec3637",
-                "reference": "91ad05c304cb3f55872cd2265edfa204deec3637",
+                "url": "https://api.github.com/repos/Harish120/laravel-sentinellog/zipball/cf816ad82a2a57c43fc9b9d5006f7314b92d25d2",
+                "reference": "cf816ad82a2a57c43fc9b9d5006f7314b92d25d2",
                 "shasum": ""
             },
             "require": {
@@ -1141,10 +1141,10 @@
             ],
             "support": {
                 "issues": "https://github.com/Harish120/laravel-sentinellog/issues",
-                "source": "https://github.com/Harish120/laravel-sentinellog/tree/v1.4.0"
+                "source": "https://github.com/Harish120/laravel-sentinellog/tree/v1.4.1"
             },
-            "time": "2026-12-23T01:29:54+00:00",
-            "published-time": "2026-12-23T01:32:57+00:00"
+            "time": "2026-12-23T01:53:12+00:00",
+            "published-time": "2026-12-23T01:56:22+00:00"
         },
         {
             "name": "laravel/framework",

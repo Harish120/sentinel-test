@@ -264,4 +264,21 @@ class SentinelDemoTest extends TestCase
 
         $this->assertSame('TwoFactorLockedOut', app(\App\Support\SecurityEventLog::class)->recent($user)[0]['name']);
     }
+
+    public function test_signing_in_on_a_second_device_is_not_a_security_event(): void
+    {
+        $user = $this->user();
+        // Already signed in on another device, active a minute ago.
+        $this->otherDevice($user)->forceFill([
+            'device_info'   => ['hash' => 'laptop-device'],
+            'location'      => ['lat' => 48.85, 'lon' => 2.35, 'city' => 'Paris', 'country' => 'France'],
+            'last_activity' => now()->subMinute(),
+        ])->save();
+
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
+
+        $names = array_column(app(\App\Support\SecurityEventLog::class)->recent($user), 'name');
+        $this->assertNotContains('SessionHijacked', $names);
+        $this->get('/dashboard')->assertOk()->assertDontSee('SessionHijacked');
+    }
 }
