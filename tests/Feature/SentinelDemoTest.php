@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use Harryes\SentinelLog\Models\SentinelSession;
 use Harryes\SentinelLog\Services\TwoFactorAuthenticationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
@@ -167,5 +168,100 @@ class SentinelDemoTest extends TestCase
 
         $this->assertNotEmpty($token);
         $this->get('/dashboard')->assertOk()->assertDontSee($token);
+    }
+
+    private function otherDevice(User $user, string $id = 'other-device-session', string $ip = '203.0.113.9'): SentinelSession
+    {
+        return SentinelSession::create([
+            'session_id'           => $id,
+            'authenticatable_type' => User::class,
+            'authenticatable_id'   => $user->id,
+            'ip_address'           => $ip,
+            'user_agent'           => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0',
+            'device_info'          => [],
+            'location'             => ['city' => 'Paris', 'country' => 'France'],
+            'last_activity'        => now(),
+        ]);
+    }
+
+    public function test_sessions_page_lists_this_device_and_others(): void
+    {
+        $user = $this->user();
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
+        $this->otherDevice($user);
+
+        $this->get('/sessions')->assertOk()
+            ->assertSee('This device')
+            ->assertSee('203.0.113.9')
+            ->assertSee('Paris, France')
+            ->assertSee('Sign out all other devices')
+            ->assertDontSee('other-device-session');
+    }
+
+    public function test_signing_out_one_other_device(): void
+    {
+        $user  = $this->user();
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
+        $other = $this->otherDevice($user);
+
+        $this->from('/sessions')->delete('/sessions/' . $other->reference)
+            ->assertRedirect('/sessions')
+            ->assertSessionHas('success', 'That device was signed out.');
+
+        $this->assertDatabaseMissing('sentinel_sessions', ['session_id' => 'other-device-session']);
+        $this->get('/dashboard')->assertOk();
+    }
+
+    public function test_cannot_sign_out_another_users_session(): void
+    {
+        $this->user();
+        $stranger = User::create(['name' => 'Someone Else', 'email' => 'else@example.com', 'password' => 'password123']);
+        $theirs   = $this->otherDevice($stranger);
+
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
+        $this->delete('/sessions/' . $theirs->reference)->assertNotFound();
+
+        $this->assertDatabaseHas('sentinel_sessions', ['session_id' => 'other-device-session']);
+    }
+
+    public function test_signing_out_all_other_devices_keeps_this_one(): void
+    {
+        $user = $this->user();
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
+        $this->otherDevice($user, 'first-other');
+        $this->otherDevice($user, 'second-other');
+
+        $this->from('/sessions')->delete('/sessions')
+            ->assertSessionHas('success', 'Signed out of 2 other sessions.');
+
+        $this->assertSame(1, SentinelSession::where('authenticatable_id', $user->id)->count());
+        $this->get('/sessions')->assertOk()->assertSee('This device')->assertDontSee('Sign out all other devices');
+    }
+
+    public function test_dashboard_lists_security_events(): void
+    {
+        $user  = $this->user(twoFactor: true);
+        $codes = app(TwoFactorAuthenticationService::class)->generateRecoveryCodes($user);
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
+
+        $this->post('/two-factor/recovery', ['recovery_code' => $codes[0]]);
+
+        $this->get('/dashboard')->assertOk()
+            ->assertSee('Recent Security Events')
+            ->assertSee('RecoveryCodeUsed')
+            ->assertSee('A recovery code was used. 7 left.');
+    }
+
+    public function test_two_factor_lockout_shows_up_as_a_security_event(): void
+    {
+        $user = $this->user(twoFactor: true);
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
+
+        // Five wrong codes are allowed; the sixth attempt is refused and locks the user out.
+        foreach (range(1, 6) as $i) {
+            $this->post('/two-factor/verify', ['code' => '000000']);
+        }
+
+        $this->assertSame('TwoFactorLockedOut', app(\App\Support\SecurityEventLog::class)->recent($user)[0]['name']);
     }
 }

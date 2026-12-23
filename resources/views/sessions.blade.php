@@ -1,0 +1,70 @@
+@extends('layouts.app')
+
+@section('title', 'Active sessions')
+
+@section('content')
+    @if(session('success'))
+        <div class="alert alert-success text-center mb-4">{{ session('success') }}</div>
+    @endif
+
+    <div class="card p-4">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+            <h2 class="mb-0">Active sessions</h2>
+            <a href="{{ route('dashboard') }}" class="btn btn-sm btn-outline-secondary">Back to dashboard</a>
+        </div>
+        <p class="text-muted" style="font-size:.9rem;">
+            Devices signed in to your account. Signing out a device logs it out on its next request.
+            This demo allows {{ config('sentinel-log.sessions.max_active') }} sessions at once;
+            signing in on another device past that ends the oldest one.
+        </p>
+
+        <div class="table-responsive">
+            <table class="table table-sm align-middle mb-3" style="font-size:.88rem;">
+                <thead class="table-light">
+                    <tr>
+                        <th>Device</th>
+                        <th>IP</th>
+                        <th>Location</th>
+                        <th>Last active</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @forelse($sessions as $session)
+                        @php($loc = $session->location ?? [])
+                        <tr>
+                            <td>
+                                {{ $session->device }}
+                                @if($session->is_current)
+                                    <span class="badge bg-success ms-1">This device</span>
+                                @endif
+                            </td>
+                            <td>{{ $session->ip_address }}</td>
+                            <td>{{ collect([$loc['city'] ?? null, $loc['country'] ?? null])->filter()->implode(', ') ?: '—' }}</td>
+                            <td>{{ $session->last_activity?->diffForHumans() ?? '—' }}</td>
+                            <td class="text-end">
+                                @unless($session->is_current)
+                                    <form method="POST" action="{{ route('sessions.destroy', $session->reference) }}">
+                                        @csrf
+                                        @method('DELETE')
+                                        <button class="btn btn-sm btn-outline-danger">Sign out</button>
+                                    </form>
+                                @endunless
+                            </td>
+                        </tr>
+                    @empty
+                        <tr><td colspan="5" class="text-muted">No tracked sessions.</td></tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+
+        @if($sessions->where('is_current', false)->isNotEmpty())
+            <form method="POST" action="{{ route('sessions.destroy-others') }}">
+                @csrf
+                @method('DELETE')
+                <button class="btn btn-danger">Sign out all other devices</button>
+            </form>
+        @endif
+    </div>
+@endsection

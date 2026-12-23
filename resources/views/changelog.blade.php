@@ -8,17 +8,40 @@
 <div class="card p-4 mb-4">
     <div class="d-flex align-items-center justify-content-between mb-1">
         <h2 class="mb-0">harryes/laravel-sentinellog</h2>
-        <span class="badge bg-primary fs-6">v1.3.0</span>
+        <span class="badge bg-primary fs-6">v1.4.0</span>
     </div>
     <p class="text-muted mb-0">Upgrade notes across all releases</p>
 </div>
 
 {{-- ══════════════════════════════════════════════════════════════════════ --}}
-{{-- v1.3.0 and v1.2.0                                                      --}}
+{{-- v1.4.0, v1.3.0 and v1.2.0                                              --}}
 {{-- ══════════════════════════════════════════════════════════════════════ --}}
 <div class="card p-4 mb-3 border-primary">
     <h5 class="fw-bold mb-3">
-        <span class="badge bg-primary me-2">v1.3.0</span>
+        <span class="badge bg-primary me-2">v1.4.0</span>
+        Events and active sessions
+    </h5>
+    <div class="mb-3">
+        <h6 class="fw-semibold"><span class="badge bg-success me-1">NEW</span> Security events</h6>
+        <p class="mb-0 text-muted" style="font-size:.9rem;">
+            The package dispatches a Laravel event when something needs attention: an account throttled,
+            an IP blocked, a 2FA lockout, a recovery code used, a new device, a hijacked session and more.
+            They all implement <code>SecurityEvent</code>, so one listener receives every one. This demo
+            lists yours on the dashboard under Recent Security Events.
+        </p>
+    </div>
+    <div class="mb-0">
+        <h6 class="fw-semibold"><span class="badge bg-success me-1">NEW</span> Active sessions</h6>
+        <p class="mb-0 text-muted" style="font-size:.9rem;">
+            Users can see where they're signed in and sign out one device or all the others.
+            Open Active Sessions from the dashboard.
+        </p>
+    </div>
+</div>
+
+<div class="card p-4 mb-3">
+    <h5 class="fw-bold mb-3">
+        <span class="badge bg-secondary me-2">v1.3.0</span>
         2FA recovery codes
     </h5>
     <div class="mb-0">
@@ -39,7 +62,7 @@
     <p class="text-muted" style="font-size:.9rem;">
         Versions up to 1.1.0 had a 2FA bypass and other security issues. Upgrade, run
         <code>php artisan migrate</code>, and read the
-        <a href="https://github.com/Harish120/laravel-sentinellog/blob/v1.3.0/UPGRADE.md">upgrade guide</a>.
+        <a href="https://github.com/Harish120/laravel-sentinellog/blob/v1.4.0/UPGRADE.md">upgrade guide</a>.
         The changes that affect most apps:
     </p>
     <ul class="text-muted mb-0" style="font-size:.9rem;">

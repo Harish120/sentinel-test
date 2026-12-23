@@ -1,5 +1,6 @@
 <?php
 
+use Harryes\SentinelLog\Services\SessionTrackingService;
 use Harryes\SentinelLog\Services\SsoAuthenticationService;
 use Harryes\SentinelLog\Services\TwoFactorAuthenticationService;
 use Illuminate\Http\Request;
@@ -145,6 +146,28 @@ Route::middleware(['auth', 'sentinel-log.geofence', 'sentinel-log.2fa'])->group(
 
         return redirect()->route('dashboard')->with('success', '2FA disabled.');
     })->name('2fa.disable');
+
+    /*
+    | Active sessions: the user's signed-in devices
+    | A real app should also put 'password.confirm' on the two sign-out routes,
+    | so someone at an unlocked computer can't sign the owner out elsewhere.
+    | The demo has no password-confirm screen, so it leaves that out.
+    */
+    Route::get('/sessions', fn (SessionTrackingService $sessions) => view('sessions', [
+        'sessions' => $sessions->activeSessions(auth()->user()),
+    ]))->name('sessions.index');
+
+    Route::delete('/sessions/{reference}', function (string $reference, SessionTrackingService $sessions) {
+        abort_unless($sessions->revokeSession(auth()->user(), $reference), 404);
+
+        return back()->with('success', 'That device was signed out.');
+    })->name('sessions.destroy');
+
+    Route::delete('/sessions', function (SessionTrackingService $sessions) {
+        $count = $sessions->revokeOtherSessions(auth()->user());
+
+        return back()->with('success', "Signed out of {$count} other " . str('session')->plural($count) . '.');
+    })->name('sessions.destroy-others');
 
     /*
     | SSO token generation
