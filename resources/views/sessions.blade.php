@@ -14,8 +14,9 @@
         </div>
         <p class="text-muted" style="font-size:.9rem;">
             Devices signed in to your account. Signing out a device logs it out on its next request.
-            This demo allows {{ config('sentinel-log.sessions.max_active') }} sessions at once;
-            signing in on another device past that ends the oldest one.
+            This demo allows {{ config('sentinel-log.sessions.max_active') }} sessions at once.
+            When all are in use, a new sign-in is refused until you sign out a device here
+            or one has been idle for {{ config('session.lifetime') }} minutes.
         </p>
 
         <div class="table-responsive">

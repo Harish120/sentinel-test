@@ -341,4 +341,30 @@ class SentinelDemoTest extends TestCase
     {
         $this->get('/confirm-password')->assertRedirect(route('login'));
     }
+
+    public function test_login_past_the_session_limit_shows_a_message(): void
+    {
+        $user = $this->user();
+        foreach (['one', 'two', 'three'] as $id) {
+            $this->otherDevice($user, "device-{$id}");
+        }
+
+        $this->from('/login')->post('/login', ['email' => 'test@example.com', 'password' => 'password123'])
+            ->assertRedirect('/login')
+            ->assertSessionHasErrors(['email' => "You're already signed in on 3 devices, the most this demo allows. "
+                . 'Sign out on one of them, or wait until one has been idle for 120 minutes.']);
+
+        $this->assertGuest();
+        $this->assertSame(3, SentinelSession::where('authenticatable_id', $user->id)->count());
+    }
+
+    public function test_sessions_page_explains_the_session_limit(): void
+    {
+        $this->user();
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
+
+        $this->get('/sessions')->assertOk()
+            ->assertSee('a new sign-in is refused')
+            ->assertDontSee('ends the oldest one');
+    }
 }

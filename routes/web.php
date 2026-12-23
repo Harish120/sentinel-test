@@ -7,6 +7,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Route;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /*
 |--------------------------------------------------------------------------
@@ -22,13 +23,31 @@ Route::get('/changelog', fn () => view('changelog'))->name('changelog');
 | Authentication
 | After 5 wrong passwords the package throttles that account from that IP
 | (HTTP 429). After 50 from one IP across all accounts, the IP is blocked.
+| A user already signed in on sessions.max_active devices (3 in this demo)
+| can't sign in again until one of those sessions ends.
 |--------------------------------------------------------------------------
 */
 
 Route::get('/login', fn () => view('login'))->name('login')->middleware('guest');
 
 Route::post('/login', function (Request $request) {
-    if (Auth::attempt($request->only('email', 'password'))) {
+    try {
+        $signedIn = Auth::attempt($request->only('email', 'password'));
+    } catch (HttpException $e) {
+        // The package refuses a login when the user already has the maximum
+        // number of active sessions. It signs the user out again and aborts
+        // with 403. Show that on the form instead of a bare error page.
+        if ($e->getMessage() !== 'Maximum active sessions exceeded') {
+            throw $e;
+        }
+
+        return back()->withErrors(['email' => "You're already signed in on "
+            . config('sentinel-log.sessions.max_active') . ' devices, the most this demo allows. '
+            . 'Sign out on one of them, or wait until one has been idle for '
+            . config('session.lifetime') . ' minutes.'])->onlyInput('email');
+    }
+
+    if ($signedIn) {
         $request->session()->regenerate();
 
         return redirect()->intended(route('dashboard'));

@@ -19,6 +19,7 @@ It exercises every major feature so you can see real behaviour rather than readi
 | Geo-fencing | Enable via `SENTINEL_LOG_GEO_FENCING_ENABLED=true` |
 | Session hijacking detection | Automatic: a session cookie used from another browser is logged out |
 | Active sessions (sign out other devices) | Dashboard → Active Sessions (asks for your password before signing out) |
+| Session limit (3 per user in this demo) | Sign in from a 4th browser: the login form explains why it's refused |
 | Security events | Dashboard → Recent Security Events |
 | Daily cleanup | `routes/console.php` |
 | Upgrade notes | `/changelog` route |
