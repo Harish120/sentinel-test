@@ -8,17 +8,55 @@
 <div class="card p-4 mb-4">
     <div class="d-flex align-items-center justify-content-between mb-1">
         <h2 class="mb-0">harryes/laravel-sentinellog</h2>
-        <span class="badge bg-primary fs-6">v0.2.1</span>
+        <span class="badge bg-primary fs-6">v1.3.0</span>
     </div>
     <p class="text-muted mb-0">Upgrade notes across all releases</p>
 </div>
 
 {{-- ══════════════════════════════════════════════════════════════════════ --}}
-{{-- v0.2.1                                                                --}}
+{{-- v1.3.0 and v1.2.0                                                      --}}
 {{-- ══════════════════════════════════════════════════════════════════════ --}}
 <div class="card p-4 mb-3 border-primary">
     <h5 class="fw-bold mb-3">
-        <span class="badge bg-primary me-2">v0.2.1</span>
+        <span class="badge bg-primary me-2">v1.3.0</span>
+        2FA recovery codes
+    </h5>
+    <div class="mb-0">
+        <h6 class="fw-semibold"><span class="badge bg-success me-1">NEW</span> One-time recovery codes</h6>
+        <p class="mb-0 text-muted" style="font-size:.9rem;">
+            Users who lose their phone can sign in with a recovery code. Turn on 2FA in this demo to get
+            your codes, then try one on the verify page. Each code works once, and wrong codes count
+            towards the same limit as authenticator codes.
+        </p>
+    </div>
+</div>
+
+<div class="card p-4 mb-3 border-danger">
+    <h5 class="fw-bold mb-3">
+        <span class="badge bg-danger me-2">v1.2.0</span>
+        Security release
+    </h5>
+    <p class="text-muted" style="font-size:.9rem;">
+        Versions up to 1.1.0 had a 2FA bypass and other security issues. Upgrade, run
+        <code>php artisan migrate</code>, and read the
+        <a href="https://github.com/Harish120/laravel-sentinellog/blob/v1.3.0/UPGRADE.md">upgrade guide</a>.
+        The changes that affect most apps:
+    </p>
+    <ul class="text-muted mb-0" style="font-size:.9rem;">
+        <li>Verify 2FA codes with <code>attempt()</code> instead of <code>verifyCode()</code> plus the <code>2fa_verified</code> flag. It limits wrong guesses and ties the pass to one user.</li>
+        <li>Failed logins are throttled per account and IP (HTTP 429), so one person's typos no longer block a whole office.</li>
+        <li>A stolen session cookie is detected on every request, and "deny this login" really ends the session.</li>
+        <li>SSO tokens work once and expire after 5 minutes. Log in with <code>SsoAuthenticationService::login()</code>.</li>
+        <li>One command, <code>sentinel-log:prune</code>, does all the cleanup.</li>
+    </ul>
+</div>
+
+{{-- ══════════════════════════════════════════════════════════════════════ --}}
+{{-- v0.2.1                                                                --}}
+{{-- ══════════════════════════════════════════════════════════════════════ --}}
+<div class="card p-4 mb-3">
+    <h5 class="fw-bold mb-3">
+        <span class="badge bg-secondary me-2">v0.2.1</span>
         Bug-fix release
     </h5>
 

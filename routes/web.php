@@ -1,8 +1,8 @@
 <?php
 
-use App\Models\User;
 use Harryes\SentinelLog\Services\SsoAuthenticationService;
 use Harryes\SentinelLog\Services\TwoFactorAuthenticationService;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
 
@@ -18,79 +18,29 @@ Route::get('/changelog', fn () => view('changelog'))->name('changelog');
 /*
 |--------------------------------------------------------------------------
 | Authentication
+| After 5 wrong passwords the package throttles that account from that IP
+| (HTTP 429). After 50 from one IP across all accounts, the IP is blocked.
 |--------------------------------------------------------------------------
 */
 
-Route::get('/login', function () {
-    $threshold = (int) config('sentinel-log.brute_force.threshold', 5);
-    $attempts  = app(\Harryes\SentinelLog\Services\BruteForceProtectionService::class)
-                     ->getAttempts(request()->ip());
+Route::get('/login', fn () => view('login'))->name('login')->middleware('guest');
 
-    return view('login', compact('threshold', 'attempts'));
-})->name('login');
+Route::post('/login', function (Request $request) {
+    if (Auth::attempt($request->only('email', 'password'))) {
+        $request->session()->regenerate();
 
-Route::post('/login', function () {
-    if (Auth::attempt(['email' => request('email'), 'password' => request('password')])) {
-        return redirect()->route('dashboard');
+        return redirect()->intended(route('dashboard'));
     }
 
-    return back()->withErrors(['email' => 'Invalid credentials']);
-});
-
-/*
-|--------------------------------------------------------------------------
-| Two-Factor Authentication
-| Routes must be outside the auth middleware so unauthenticated users who
-| arrive via email link can still access the verify page, and so the
-| sentinel-log.2fa middleware does not loop when redirecting here.
-|--------------------------------------------------------------------------
-*/
-
-Route::get('/two-factor/verify', fn () => view('2fa_verify'))->name('two-factor.verify');
-
-Route::post('/two-factor/verify', function (TwoFactorAuthenticationService $twoFactor) {
-    $user = Auth::user();
-
-    if ($twoFactor->verifyCode($user->two_factor_secret, request('code'))) {
-        session(['2fa_verified' => true]);
-
-        return redirect()->route('dashboard');
-    }
-
-    return back()->withErrors(['code' => 'Invalid 2FA code']);
-})->middleware('auth');
-
-/*
-|--------------------------------------------------------------------------
-| SSO
-|--------------------------------------------------------------------------
-*/
-
-Route::match(['GET', 'POST'], '/sso/login', function (SsoAuthenticationService $sso) {
-    if (Auth::check()) {
-        return redirect()->route('dashboard');
-    }
-
-    $token = request('sso_token');
-
-    if (! $token) {
-        return view('sso_login');
-    }
-
-    $user = $sso->validateToken($token, config('sentinel-log.sso.client_id', 'test_client'));
-
-    if ($user) {
-        Auth::login($user);
-
-        return redirect()->route('dashboard')->with('success', 'Logged in via SSO successfully!');
-    }
-
-    return redirect('/sso/login')->withErrors(['sso' => 'Invalid or expired SSO token']);
-})->name('sso.login');
+    return back()->withErrors(['email' => 'Invalid credentials'])->onlyInput('email');
+})->middleware('guest');
 
 /*
 |--------------------------------------------------------------------------
 | Authenticated Routes
+| sentinel-log.2fa sends users who have 2FA turned on to the verify page
+| until they pass it. It lets the verify routes themselves through, because
+| their names start with the configured verify_route (two-factor.verify).
 |--------------------------------------------------------------------------
 */
 
@@ -98,58 +48,141 @@ Route::middleware(['auth', 'sentinel-log.geofence', 'sentinel-log.2fa'])->group(
 
     Route::get('/dashboard', fn () => view('dashboard'))->name('dashboard');
 
-    Route::post('/logout', fn () => Auth::logout() && redirect('/'))->name('logout');
+    Route::post('/logout', function (Request $request) {
+        Auth::logout();
+        $request->session()->invalidate();
+        $request->session()->regenerateToken();
+
+        return redirect('/');
+    })->name('logout');
 
     /*
-    | SSO Token Generation
+    | 2FA challenge: authenticator code or recovery code
     */
-    Route::match(['GET', 'POST'], '/sso/generate', function (SsoAuthenticationService $sso) {
-        if (request()->isMethod('POST')) {
-            $token = $sso->generateToken(Auth::user(), 'test_client');
+    Route::get('/two-factor/verify', fn () => view('2fa_verify'))->name('two-factor.verify');
+
+    Route::post('/two-factor/verify', function (Request $request, TwoFactorAuthenticationService $twoFactor) {
+        $user = $request->user();
+
+        // attempt() checks the code, limits wrong guesses and marks the session
+        // as verified for this user only.
+        if ($twoFactor->attempt($user, (string) $request->input('code'))) {
+            return redirect()->intended(route('dashboard'));
+        }
+
+        return back()->withErrors(['code' => $twoFactor->isLockedOut($user)
+            ? 'Too many attempts. Try again in ' . $twoFactor->secondsUntilUnlocked($user) . ' seconds.'
+            : 'Invalid 2FA code']);
+    })->name('two-factor.verify.code');
+
+    Route::post('/two-factor/recovery', function (Request $request, TwoFactorAuthenticationService $twoFactor) {
+        $user = $request->user();
+
+        if ($twoFactor->attemptRecoveryCode($user, (string) $request->input('recovery_code'))) {
+            return redirect()->route('dashboard')->with('success', 'Signed in with a recovery code. '
+                . $twoFactor->remainingRecoveryCodes($user) . ' codes left.');
+        }
+
+        return back()->withErrors(['recovery_code' => $twoFactor->isLockedOut($user)
+            ? 'Too many attempts. Try again in ' . $twoFactor->secondsUntilUnlocked($user) . ' seconds.'
+            : 'Invalid recovery code']);
+    })->name('two-factor.verify.recovery');
+
+    /*
+    | 2FA setup and management
+    */
+    Route::get('/two-factor/setup', fn () => view('2fa_setup'))->name('two-factor.setup');
+
+    Route::post('/two-factor/setup', function (Request $request, TwoFactorAuthenticationService $twoFactor) {
+        $user = $request->user();
+
+        if ($user->two_factor_enabled_at) {
+            return redirect()->route('two-factor.setup');
+        }
+
+        // The secret stays in the session until the user proves their app works,
+        // rather than travelling through the form.
+        if ($request->filled('code')) {
+            $secret = $request->session()->get('two_factor_setup_secret');
+
+            if ($secret && $twoFactor->verifyCode($secret, (string) $request->input('code'))) {
+                $user->update([
+                    'two_factor_secret'     => $secret,
+                    'two_factor_enabled_at' => now(),
+                ]);
+                $request->session()->forget('two_factor_setup_secret');
+                $twoFactor->markVerified($user);
+
+                return redirect()->route('two-factor.setup')
+                    ->with('recovery_codes', $twoFactor->generateRecoveryCodes($user))
+                    ->with('success', '2FA enabled. Save your recovery codes now.');
+            }
+
+            return back()->withErrors(['code' => 'Invalid 2FA code']);
+        }
+
+        $secret = $twoFactor->generateSecret();
+        $request->session()->put('two_factor_setup_secret', $secret);
+
+        return view('2fa_setup', [
+            'secret'    => $secret,
+            'qrCodeUrl' => $twoFactor->getQrCodeUrl($secret, $user->email, config('app.name')),
+        ]);
+    });
+
+    Route::post('/two-factor/recovery-codes', function (Request $request, TwoFactorAuthenticationService $twoFactor) {
+        return redirect()->route('two-factor.setup')
+            ->with('recovery_codes', $twoFactor->generateRecoveryCodes($request->user()))
+            ->with('success', 'New recovery codes created. The old ones no longer work.');
+    })->name('two-factor.recovery-codes');
+
+    Route::delete('/two-factor/disable', function (Request $request, TwoFactorAuthenticationService $twoFactor) {
+        $request->user()->update([
+            'two_factor_secret'     => null,
+            'two_factor_enabled_at' => null,
+        ]);
+        $twoFactor->deleteRecoveryCodes($request->user());
+
+        return redirect()->route('dashboard')->with('success', '2FA disabled.');
+    })->name('2fa.disable');
+
+    /*
+    | SSO token generation
+    */
+    Route::match(['GET', 'POST'], '/sso/generate', function (Request $request, SsoAuthenticationService $sso) {
+        if ($request->isMethod('POST')) {
+            $token = $sso->generateToken($request->user(), config('sentinel-log.sso.client_id'));
 
             return view('sso_generate', compact('token'));
         }
 
         return view('sso_generate');
     })->name('sso.generate');
-
-    /*
-    | 2FA Setup & Management
-    */
-    Route::get('/two-factor/setup', function (TwoFactorAuthenticationService $twoFactor) {
-        return view('2fa_setup');
-    })->name('two-factor.setup');
-
-    Route::post('/two-factor/setup', function (TwoFactorAuthenticationService $twoFactor) {
-        if (request('code')) {
-            $user = Auth::user();
-
-            if ($twoFactor->verifyCode(request('secret'), request('code'), 1)) {
-                $user->update([
-                    'two_factor_secret'     => request('secret'),
-                    'two_factor_enabled_at' => now(),
-                ]);
-
-                return redirect()->route('dashboard')->with('success', '2FA enabled successfully!');
-            }
-
-            return back()->withErrors(['code' => 'Invalid 2FA code']);
-        }
-
-        $secret    = $twoFactor->generateSecret();
-        $qrCodeUrl = $twoFactor->getQrCodeUrl($secret, Auth::user()->email);
-
-        return view('2fa_setup', compact('secret', 'qrCodeUrl'));
-    });
-
-    Route::delete('/two-factor/disable', function () {
-        Auth::user()->update([
-            'two_factor_secret'     => null,
-            'two_factor_enabled_at' => null,
-        ]);
-
-        session()->forget('2fa_verified');
-
-        return redirect()->route('dashboard')->with('success', '2FA disabled successfully!');
-    })->name('2fa.disable');
 });
+
+/*
+|--------------------------------------------------------------------------
+| SSO login
+| Tokens work once and expire after sso.token_ttl_minutes (5 by default).
+|--------------------------------------------------------------------------
+*/
+
+Route::match(['GET', 'POST'], '/sso/login', function (Request $request, SsoAuthenticationService $sso) {
+    if (Auth::check()) {
+        return redirect()->route('dashboard');
+    }
+
+    $token = (string) $request->input('sso_token');
+
+    if ($token === '') {
+        return view('sso_login');
+    }
+
+    if ($sso->login($token, config('sentinel-log.sso.client_id'))) {
+        $request->session()->regenerate();
+
+        return redirect()->route('dashboard')->with('success', 'Logged in via SSO.');
+    }
+
+    return redirect()->route('sso.login')->withErrors(['sso' => 'Invalid or expired SSO token']);
+})->name('sso.login');

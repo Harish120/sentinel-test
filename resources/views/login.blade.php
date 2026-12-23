@@ -8,9 +8,6 @@
         @if($errors->has('email') || $errors->has('geo'))
             <div class="alert alert-danger text-center">
                 {{ $errors->first('email') ?: $errors->first('geo') }}
-                @if($attempts > 0)
-                    <br>Attempts remaining: {{ $threshold - $attempts }}
-                @endif
             </div>
         @endif
         <form method="POST" action="/login">

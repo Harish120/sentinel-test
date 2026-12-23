@@ -1,8 +1,5 @@
 <?php
 
-use Harryes\SentinelLog\Models\AuthenticationLog;
-use Harryes\SentinelLog\Services\BruteForceProtectionService;
-use Harryes\SentinelLog\Services\LocationVerificationService;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
@@ -13,21 +10,11 @@ Artisan::command('inspire', function () {
 
 /*
 |--------------------------------------------------------------------------
-| Sentinel Log — Daily Pruning
+| Sentinel Log: daily cleanup
 |--------------------------------------------------------------------------
-| Keep sentinel tables lean by removing records that no longer need to be
-| retained. All three jobs are fast DELETE queries — safe to run daily.
+| One command removes old authentication logs, expired location checks,
+| IP blocks, stale sessions and SSO tokens. See `prune` in the config.
 |--------------------------------------------------------------------------
 */
 
-Schedule::call(fn () => AuthenticationLog::pruneOlderThan())->daily()
-    ->name('sentinel:prune-auth-logs')
-    ->withoutOverlapping();
-
-Schedule::call(fn () => app(BruteForceProtectionService::class)->pruneExpired())->daily()
-    ->name('sentinel:prune-blocked-ips')
-    ->withoutOverlapping();
-
-Schedule::call(fn () => app(LocationVerificationService::class)->pruneExpired())->daily()
-    ->name('sentinel:prune-location-verifications')
-    ->withoutOverlapping();
+Schedule::command('sentinel-log:prune')->daily()->withoutOverlapping();
