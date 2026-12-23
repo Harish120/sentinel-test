@@ -18,7 +18,7 @@ It exercises every major feature so you can see real behaviour rather than readi
 | SSO token generation & login | Dashboard → Generate SSO Token |
 | Geo-fencing | Enable via `SENTINEL_LOG_GEO_FENCING_ENABLED=true` |
 | Session hijacking detection | Automatic: a session cookie used from another browser is logged out |
-| Active sessions (sign out other devices) | Dashboard → Active Sessions |
+| Active sessions (sign out other devices) | Dashboard → Active Sessions (asks for your password before signing out) |
 | Security events | Dashboard → Recent Security Events |
 | Daily cleanup | `routes/console.php` |
 | Upgrade notes | `/changelog` route |
@@ -199,21 +199,41 @@ Route::delete('/sessions/{reference}', function (string $reference, SessionTrack
     abort_unless($sessions->revokeSession(auth()->user(), $reference), 404);
 
     return back();
-})->name('sessions.destroy');
+})->middleware('password.confirm')->name('sessions.destroy');
 
 Route::delete('/sessions', function (SessionTrackingService $sessions) {
     $sessions->revokeOtherSessions(auth()->user());
 
     return back();
-})->name('sessions.destroy-others');
+})->middleware('password.confirm')->name('sessions.destroy-others');
 ```
 
 Each session has `device`, `ip_address`, `location`, `last_activity`, `is_current` and a
 `reference` for the sign-out button. The real session ID is never shown. A signed-out device
 is logged out on its next request.
 
-In a real app, add `password.confirm` to the two sign-out routes. The demo has no
-password-confirm screen, so it leaves that out.
+The two sign-out routes use Laravel's `password.confirm` middleware, so someone at an
+unlocked computer can't sign the owner out of their other devices. It sends the user to a
+route named `password.confirm` unless they typed their password in the last 3 hours
+(`auth.password_timeout`). The demo's confirm page is in `routes/web.php`:
+
+```php
+Route::get('/confirm-password', fn () => view('confirm_password'))->name('password.confirm');
+
+Route::post('/confirm-password', function (Request $request) {
+    if (! Hash::check((string) $request->input('password'), $request->user()->password)) {
+        return back()->withErrors(['password' => 'That password is incorrect.']);
+    }
+
+    $request->session()->passwordConfirmed();
+
+    return redirect()->intended(route('sessions.index'));
+})->middleware('throttle:5,1')->name('password.confirm.store');
+```
+
+`throttle:5,1` limits tries to 5 a minute, so a password can't be guessed here. For a sign-out button (a DELETE request),
+Laravel sends the user back to the page they came from after confirming, so they click
+Sign out once more.
 
 ### 7. Security events *(new in v1.4)*
 

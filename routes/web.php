@@ -5,6 +5,7 @@ use Harryes\SentinelLog\Services\SsoAuthenticationService;
 use Harryes\SentinelLog\Services\TwoFactorAuthenticationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -148,10 +149,28 @@ Route::middleware(['auth', 'sentinel-log.geofence', 'sentinel-log.2fa'])->group(
     })->name('2fa.disable');
 
     /*
+    | Password confirmation
+    | Laravel's 'password.confirm' middleware sends the user here when they
+    | haven't typed their password recently (auth.password_timeout, 3 hours by
+    | default). Tries are limited to 5 a minute.
+    */
+    Route::get('/confirm-password', fn () => view('confirm_password'))->name('password.confirm');
+
+    Route::post('/confirm-password', function (Request $request) {
+        if (! Hash::check((string) $request->input('password'), $request->user()->password)) {
+            return back()->withErrors(['password' => 'That password is incorrect.']);
+        }
+
+        $request->session()->passwordConfirmed();
+
+        return redirect()->intended(route('sessions.index'))
+            ->with('success', 'Password confirmed. You can sign out devices now.');
+    })->middleware('throttle:5,1')->name('password.confirm.store');
+
+    /*
     | Active sessions: the user's signed-in devices
-    | A real app should also put 'password.confirm' on the two sign-out routes,
-    | so someone at an unlocked computer can't sign the owner out elsewhere.
-    | The demo has no password-confirm screen, so it leaves that out.
+    | The sign-out routes need a recently confirmed password, so someone at an
+    | unlocked computer can't sign the owner out of their other devices.
     */
     Route::get('/sessions', fn (SessionTrackingService $sessions) => view('sessions', [
         'sessions' => $sessions->activeSessions(auth()->user()),
@@ -161,13 +180,13 @@ Route::middleware(['auth', 'sentinel-log.geofence', 'sentinel-log.2fa'])->group(
         abort_unless($sessions->revokeSession(auth()->user(), $reference), 404);
 
         return back()->with('success', 'That device was signed out.');
-    })->name('sessions.destroy');
+    })->middleware('password.confirm')->name('sessions.destroy');
 
     Route::delete('/sessions', function (SessionTrackingService $sessions) {
         $count = $sessions->revokeOtherSessions(auth()->user());
 
         return back()->with('success', "Signed out of {$count} other " . str('session')->plural($count) . '.');
-    })->name('sessions.destroy-others');
+    })->middleware('password.confirm')->name('sessions.destroy-others');
 
     /*
     | SSO token generation
