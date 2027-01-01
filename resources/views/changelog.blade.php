@@ -8,17 +8,46 @@
 <div class="card p-4 mb-4">
     <div class="d-flex align-items-center justify-content-between mb-1">
         <h2 class="mb-0">harryes/laravel-sentinellog</h2>
-        <span class="badge bg-primary fs-6">v1.4.0</span>
+        <span class="badge bg-primary fs-6">v1.5.0</span>
     </div>
     <p class="text-muted mb-0">Upgrade notes across all releases</p>
 </div>
 
 {{-- ══════════════════════════════════════════════════════════════════════ --}}
-{{-- v1.4.0, v1.3.0 and v1.2.0                                              --}}
+{{-- v1.5.0, v1.4.0, v1.3.0 and v1.2.0                                      --}}
 {{-- ══════════════════════════════════════════════════════════════════════ --}}
 <div class="card p-4 mb-3 border-primary">
     <h5 class="fw-bold mb-3">
-        <span class="badge bg-primary me-2">v1.4.0</span>
+        <span class="badge bg-primary me-2">v1.5.0</span>
+        Trusted devices and sign-out fixes
+    </h5>
+    <div class="mb-3">
+        <h6 class="fw-semibold"><span class="badge bg-success me-1">NEW</span> Trusted devices</h6>
+        <p class="mb-0 text-muted" style="font-size:.9rem;">
+            Tick "Remember this device" on the 2FA page and that browser skips the code for 30 days.
+            Only that browser and that account are trusted, and changing the password or the 2FA secret
+            ends it. You can see and remove trusted devices under Active Sessions.
+        </p>
+    </div>
+    <div class="mb-3">
+        <h6 class="fw-semibold"><span class="badge bg-danger me-1">SECURITY</span> Signing out ends "remember me"</h6>
+        <p class="mb-0 text-muted" style="font-size:.9rem;">
+            Signing out another device now also ends its "remember me" login, so a stolen remember-me
+            cookie can't sign back in.
+        </p>
+    </div>
+    <div class="mb-0">
+        <h6 class="fw-semibold"><span class="badge bg-info text-dark me-1">DEMO</span> Password check for 2FA changes</h6>
+        <p class="mb-0 text-muted" style="font-size:.9rem;">
+            Turning 2FA off and making new recovery codes now ask for your password first, like signing
+            out a device does.
+        </p>
+    </div>
+</div>
+
+<div class="card p-4 mb-3">
+    <h5 class="fw-bold mb-3">
+        <span class="badge bg-secondary me-2">v1.4.0</span>
         Events and active sessions
     </h5>
     <div class="mb-3">

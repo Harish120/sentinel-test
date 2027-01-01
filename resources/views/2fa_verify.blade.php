@@ -16,6 +16,15 @@
                 <div class="text-danger mt-1">{{ $message }}</div>
                 @enderror
             </div>
+            @if(config('sentinel-log.two_factor.trusted_devices.enabled'))
+                <div class="form-check mb-3">
+                    <input class="form-check-input" type="checkbox" name="remember_device" value="1" id="remember_device">
+                    <label class="form-check-label" for="remember_device">
+                        Remember this device for {{ config('sentinel-log.two_factor.trusted_devices.days') }} days
+                    </label>
+                    <div class="text-muted" style="font-size:.8rem;">Only tick this on your own device. You can remove it later under Active sessions.</div>
+                </div>
+            @endif
             <div class="d-grid">
                 <button type="submit" class="btn btn-primary">Verify</button>
             </div>

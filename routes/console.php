@@ -13,7 +13,8 @@ Artisan::command('inspire', function () {
 | Sentinel Log: daily cleanup
 |--------------------------------------------------------------------------
 | One command removes old authentication logs, expired location checks,
-| IP blocks, stale sessions and SSO tokens. See `prune` in the config.
+| IP blocks, stale sessions, SSO tokens and expired trusted devices. See
+| `prune` in the config.
 |--------------------------------------------------------------------------
 */
 
