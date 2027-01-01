@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "ff966cc7d15e5d1a8532eec6e2ae174d",
+    "content-hash": "1fe4c0eed53e0cfad32c2f370103d27f",
     "packages": [
         {
             "name": "brick/math",
@@ -1076,16 +1076,16 @@
         },
         {
             "name": "harryes/laravel-sentinellog",
-            "version": "v1.4.1",
+            "version": "v1.5.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/Harish120/laravel-sentinellog.git",
-                "reference": "cf816ad82a2a57c43fc9b9d5006f7314b92d25d2"
+                "reference": "0f1a31bdbbd431f2543e0b1d2f673730d941fe7a"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/Harish120/laravel-sentinellog/zipball/cf816ad82a2a57c43fc9b9d5006f7314b92d25d2",
-                "reference": "cf816ad82a2a57c43fc9b9d5006f7314b92d25d2",
+                "url": "https://api.github.com/repos/Harish120/laravel-sentinellog/zipball/0f1a31bdbbd431f2543e0b1d2f673730d941fe7a",
+                "reference": "0f1a31bdbbd431f2543e0b1d2f673730d941fe7a",
                 "shasum": ""
             },
             "require": {
@@ -1141,10 +1141,10 @@
             ],
             "support": {
                 "issues": "https://github.com/Harish120/laravel-sentinellog/issues",
-                "source": "https://github.com/Harish120/laravel-sentinellog/tree/v1.4.1"
+                "source": "https://github.com/Harish120/laravel-sentinellog/tree/v1.5.0"
             },
-            "time": "2026-12-23T01:53:12+00:00",
-            "published-time": "2026-12-23T01:56:22+00:00"
+            "time": "2027-01-01T04:12:20+00:00",
+            "published-time": "2027-01-01T04:16:06+00:00"
         },
         {
             "name": "laravel/framework",

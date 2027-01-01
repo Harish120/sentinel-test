@@ -15,6 +15,8 @@ It exercises every major feature so you can see real behaviour rather than readi
 | Location verification (verify / deny email links) | Triggered on first login from a new city |
 | Two-factor authentication (TOTP) | Dashboard → Setup 2FA |
 | 2FA recovery codes | Shown once when you turn on 2FA, used on the verify page |
+| Trusted devices (skip 2FA for 30 days) | Tick "Remember this device" on the verify page; manage them under Active Sessions |
+| Password check for sensitive actions | Signing out devices, removing trusted devices, turning 2FA off and making new recovery codes |
 | SSO token generation & login | Dashboard → Generate SSO Token |
 | Geo-fencing | Enable via `SENTINEL_LOG_GEO_FENCING_ENABLED=true` |
 | Session hijacking detection | Automatic: a session cookie used from another browser is logged out |
@@ -61,7 +63,7 @@ Default demo credentials (see `database/seeders/DatabaseSeeder.php`):
 ## Package version
 
 ```json
-"harryes/laravel-sentinellog": "^1.4"
+"harryes/laravel-sentinellog": "^1.5"
 ```
 
 ---
@@ -119,6 +121,7 @@ The package's migrations create these tables:
 | `sentinel_sso_tokens` | SSO one-time tokens (stored as hashes) |
 | `location_verifications` | Pending verify / deny email links |
 | `sentinel_recovery_codes` | Unused 2FA recovery codes (stored as hashes) *(new in v1.3)* |
+| `sentinel_trusted_devices` | Browsers that skip the 2FA challenge (tokens stored as hashes) *(new in v1.5)* |
 | Users table columns | `two_factor_secret` (TEXT), `two_factor_enabled_at` |
 
 ### 3. Middleware
@@ -187,6 +190,15 @@ Route::post('/two-factor/recovery', function (Request $request, TwoFactorAuthent
 
 Each code works once. Call `deleteRecoveryCodes($user)` when the user turns 2FA off.
 
+Put `password.confirm` on the routes that turn 2FA off and make new recovery codes. Otherwise
+someone at an unlocked computer could switch off 2FA, or take a fresh set of codes and get past
+2FA later from anywhere:
+
+```php
+Route::post('/two-factor/recovery-codes', ...)->middleware('password.confirm')->name('two-factor.recovery-codes');
+Route::delete('/two-factor/disable', ...)->middleware('password.confirm')->name('2fa.disable');
+```
+
 ### 6. Active sessions page *(new in v1.4)*
 
 `SessionTrackingService` lists a user's signed-in devices and signs them out:
@@ -232,11 +244,50 @@ Route::post('/confirm-password', function (Request $request) {
 })->middleware('throttle:5,1')->name('password.confirm.store');
 ```
 
-`throttle:5,1` limits tries to 5 a minute, so a password can't be guessed here. For a sign-out button (a DELETE request),
-Laravel sends the user back to the page they came from after confirming, so they click
-Sign out once more.
+`throttle:5,1` limits tries to 5 a minute, so a password can't be guessed here. For a button
+that sends a POST or DELETE request (Sign out, Stop trusting, Disable 2FA), Laravel sends the
+user back to the page they came from after confirming, so they click the button once more.
 
-### 7. Security events *(new in v1.4)*
+### 7. Trusted devices *(new in v1.5)*
+
+Users can skip the 2FA code on a browser they trust. The verify form has a "Remember this
+device" checkbox, and the verify route calls `trust()` after a correct code:
+
+```php
+if ($twoFactor->attempt($user, (string) $request->input('code'))) {
+    if ($request->boolean('remember_device')) {
+        $devices->trust($user); // TrustedDeviceService
+    }
+
+    return redirect()->intended(route('dashboard'));
+}
+```
+
+`trust()` gives that browser its own HttpOnly cookie, for that user only, lasting
+`two_factor.trusted_devices.days` (30). On the next sign-in there, `sentinel-log.2fa` lets
+the user straight through. Changing the password or the 2FA secret ends the trust.
+
+The Active sessions page lists trusted devices, and users can remove one or all of them:
+
+```php
+Route::delete('/trusted-devices/{id}', function (string $id, TrustedDeviceService $devices) {
+    abort_unless($devices->revoke(auth()->user(), $id), 404);
+
+    return back();
+})->middleware('password.confirm')->name('trusted-devices.destroy');
+
+Route::delete('/trusted-devices', function (TrustedDeviceService $devices) {
+    $devices->revokeAll(auth()->user());
+
+    return back();
+})->middleware('password.confirm')->name('trusted-devices.destroy-all');
+```
+
+`devices($user)` returns each device's `name`, `ip_address`, `last_used_at`, `expires_at` and
+`is_current`. `revoke()` only matches the signed-in user's own devices. The demo also calls
+`revokeAll()` when the user turns 2FA off.
+
+### 8. Security events *(new in v1.4)*
 
 Every event implements `Harryes\SentinelLog\Events\SecurityEvent`, so one listener receives
 them all. This demo registers one in `AppServiceProvider`:
@@ -258,8 +309,9 @@ dashboard. In a real app you might post to Slack, page someone, or open a ticket
 | `NewDeviceDetected` | A sign-in from a device not seen before |
 | `SessionHijacked` | A session cookie is used from another browser |
 | `LocationLoginDenied` | The user clicks "this wasn't me" in a location email |
+| `DeviceTrusted` | A user ticks "Remember this device" and the browser is trusted |
 
-### 8. Scheduler: daily cleanup
+### 9. Scheduler: daily cleanup
 
 Add to `routes/console.php`:
 
@@ -267,9 +319,10 @@ Add to `routes/console.php`:
 Schedule::command('sentinel-log:prune')->daily();
 ```
 
-It removes old authentication logs, expired location checks, IP blocks, stale sessions and SSO tokens.
+It removes old authentication logs, expired location checks, IP blocks, stale sessions, SSO tokens
+and expired trusted devices.
 
-### 9. Key config options (`config/sentinel-log.php`)
+### 10. Key config options (`config/sentinel-log.php`)
 
 ```php
 // This demo allows 3 sessions per user (package default: 5).
@@ -284,6 +337,10 @@ It removes old authentication logs, expired location checks, IP blocks, stale se
     'verify_route'  => 'two-factor.verify',
     'max_attempts'  => 5,  // wrong codes before a 15-minute lockout
     'decay_minutes' => 15,
+    'trusted_devices' => [
+        'enabled' => env('SENTINEL_LOG_2FA_TRUSTED_DEVICES_ENABLED', true),
+        'days'    => env('SENTINEL_LOG_2FA_TRUSTED_DEVICES_DAYS', 30),
+    ],
 ],
 
 'geo_provider_url' => env('SENTINEL_LOG_GEO_PROVIDER_URL', 'https://ipwho.is'),
@@ -294,7 +351,7 @@ It removes old authentication logs, expired location checks, IP blocks, stale se
 ],
 ```
 
-### 10. Customising location verification views (optional)
+### 11. Customising location verification views (optional)
 
 The package serves its own Blade views for the verify/deny confirmation pages — no
 publishing required. If you want to customise them:
@@ -314,6 +371,8 @@ Views are published to `resources/views/sentinel-log/location/`.
 | `SENTINEL_LOG_ENABLED` | `true` | Master on/off switch |
 | `SENTINEL_LOG_2FA_ENABLED` | `false` | Enable 2FA middleware registration |
 | `SENTINEL_LOG_2FA_REQUIRED` | `false` | Force all users to configure 2FA |
+| `SENTINEL_LOG_2FA_TRUSTED_DEVICES_ENABLED` | `true` | Let users trust a browser to skip 2FA |
+| `SENTINEL_LOG_2FA_TRUSTED_DEVICES_DAYS` | `30` | Days a trusted browser skips 2FA |
 | `SENTINEL_LOG_NOTIFY_NEW_DEVICE` | `true` | Email on new device login |
 | `SENTINEL_LOG_NOTIFY_FAILED_ATTEMPT` | `true` | Email after repeated failures |
 | `SENTINEL_LOG_BRUTE_FORCE_ENABLED` | `true` | Throttle repeated failed logins |

@@ -4,6 +4,8 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use Harryes\SentinelLog\Models\SentinelSession;
+use Harryes\SentinelLog\Models\TrustedDevice;
+use Harryes\SentinelLog\Services\TrustedDeviceService;
 use Harryes\SentinelLog\Services\TwoFactorAuthenticationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
@@ -137,6 +139,7 @@ class SentinelDemoTest extends TestCase
 
         $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
         $this->post('/two-factor/verify', ['code' => $this->code($user)]);
+        $this->confirmPassword();
         $this->delete('/two-factor/disable')->assertRedirect(route('dashboard'));
 
         $this->assertNull($user->fresh()->two_factor_enabled_at);
@@ -366,5 +369,212 @@ class SentinelDemoTest extends TestCase
         $this->get('/sessions')->assertOk()
             ->assertSee('a new sign-in is refused')
             ->assertDontSee('ends the oldest one');
+    }
+
+    /**
+     * Signs in a 2FA user, passes the challenge (ticking "remember this
+     * device" when asked), and carries the trust cookie into later requests,
+     * as a browser would.
+     */
+    private function signInWithTwoFactor(User $user, bool $remember): void
+    {
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
+
+        $response = $this->post('/two-factor/verify', array_filter([
+            'code'            => $this->code($user),
+            'remember_device' => $remember ? '1' : null,
+        ]))->assertRedirect(route('dashboard'));
+
+        $cookie = $response->getCookie(TrustedDeviceService::cookieName($user));
+
+        if ($remember) {
+            $this->assertNotNull($cookie, 'A remembered device gets a trust cookie.');
+            $this->assertTrue($cookie->isHttpOnly());
+            $this->withCookie($cookie->getName(), $cookie->getValue());
+        } else {
+            $this->assertNull($cookie, 'Without the checkbox, no trust cookie is set.');
+        }
+    }
+
+    public function test_verify_page_offers_to_remember_the_device(): void
+    {
+        $this->user(twoFactor: true);
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
+
+        $this->get('/two-factor/verify')->assertOk()
+            ->assertSee('name="remember_device"', false)
+            ->assertSee('Remember this device for 30 days');
+    }
+
+    public function test_a_remembered_device_skips_the_challenge_next_time(): void
+    {
+        $user = $this->user(twoFactor: true);
+        $this->signInWithTwoFactor($user, remember: true);
+        $this->post('/logout');
+
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
+        $this->get('/dashboard')->assertOk();
+    }
+
+    public function test_without_remembering_the_device_the_challenge_comes_back(): void
+    {
+        $user = $this->user(twoFactor: true);
+        $this->signInWithTwoFactor($user, remember: false);
+        $this->post('/logout');
+
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
+        $this->get('/dashboard')->assertRedirect(route('two-factor.verify'));
+    }
+
+    public function test_trusting_a_device_shows_up_as_a_security_event(): void
+    {
+        $user = $this->user(twoFactor: true);
+        $this->signInWithTwoFactor($user, remember: true);
+
+        $this->get('/dashboard')->assertOk()
+            ->assertSee('DeviceTrusted')
+            ->assertSee('will skip the 2FA code until ' . now()->addDays(30)->toFormattedDateString());
+    }
+
+    public function test_sessions_page_lists_trusted_devices(): void
+    {
+        $user = $this->user(twoFactor: true);
+        $this->signInWithTwoFactor($user, remember: true);
+
+        $this->get('/sessions')->assertOk()
+            ->assertSee('Trusted devices')
+            ->assertSee('This browser')
+            ->assertSee('Stop trusting');
+    }
+
+    public function test_sessions_page_explains_trusted_devices_when_there_are_none(): void
+    {
+        $this->user();
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
+
+        $this->get('/sessions')->assertOk()
+            ->assertSee('Trusted devices')
+            ->assertSee('No trusted devices.');
+    }
+
+    public function test_removing_a_trusted_device_asks_for_the_password_first(): void
+    {
+        $user = $this->user(twoFactor: true);
+        $this->signInWithTwoFactor($user, remember: true);
+        $device = TrustedDevice::firstOrFail();
+
+        $this->from('/sessions')->delete('/trusted-devices/' . $device->id)
+            ->assertRedirect(route('password.confirm'));
+        $this->from('/sessions')->delete('/trusted-devices')
+            ->assertRedirect(route('password.confirm'));
+
+        $this->assertSame(1, TrustedDevice::count());
+    }
+
+    public function test_removing_a_trusted_device_brings_the_challenge_back(): void
+    {
+        $user = $this->user(twoFactor: true);
+        $this->signInWithTwoFactor($user, remember: true);
+        $device = TrustedDevice::firstOrFail();
+
+        $this->confirmPassword();
+        $this->from('/sessions')->delete('/trusted-devices/' . $device->id)
+            ->assertRedirect('/sessions')
+            ->assertSessionHas('success', 'That device will be asked for a 2FA code next time.');
+        $this->assertSame(0, TrustedDevice::count());
+
+        $this->post('/logout');
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
+        $this->get('/dashboard')->assertRedirect(route('two-factor.verify'));
+    }
+
+    public function test_cannot_remove_another_users_trusted_device(): void
+    {
+        $other = User::create(['name' => 'Other', 'email' => 'other@example.com', 'password' => 'password123']);
+        $device = TrustedDevice::create([
+            'authenticatable_type'    => User::class,
+            'authenticatable_id'      => $other->id,
+            'token_hash'              => str_repeat('a', 64),
+            'credentials_fingerprint' => str_repeat('b', 64),
+            'name'                    => 'Firefox on Windows',
+            'expires_at'              => now()->addDays(30),
+        ]);
+
+        $this->user();
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
+        $this->confirmPassword();
+
+        $this->delete('/trusted-devices/' . $device->id)->assertNotFound();
+        $this->assertSame(1, TrustedDevice::count());
+    }
+
+    public function test_removing_all_trusted_devices(): void
+    {
+        $user = $this->user(twoFactor: true);
+        $this->signInWithTwoFactor($user, remember: true);
+
+        $this->confirmPassword();
+        $this->from('/sessions')->delete('/trusted-devices')
+            ->assertRedirect('/sessions')
+            ->assertSessionHas('success', 'Removed 1 trusted device. Each will be asked for a 2FA code next time.');
+        $this->assertSame(0, TrustedDevice::count());
+    }
+
+    public function test_disabling_two_factor_asks_for_the_password_first(): void
+    {
+        $user = $this->user(twoFactor: true);
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
+        $this->post('/two-factor/verify', ['code' => $this->code($user)]);
+
+        $this->from('/two-factor/setup')->delete('/two-factor/disable')
+            ->assertRedirect(route('password.confirm'));
+        $this->assertNotNull($user->fresh()->two_factor_enabled_at);
+    }
+
+    public function test_disabling_two_factor_forgets_trusted_devices(): void
+    {
+        $user = $this->user(twoFactor: true);
+        $this->signInWithTwoFactor($user, remember: true);
+
+        $this->confirmPassword();
+        $this->delete('/two-factor/disable')->assertRedirect(route('dashboard'));
+        $this->assertSame(0, TrustedDevice::count());
+    }
+
+    public function test_new_recovery_codes_ask_for_the_password_first(): void
+    {
+        $user    = $this->user(twoFactor: true);
+        $service = app(TwoFactorAuthenticationService::class);
+        $codes   = $service->generateRecoveryCodes($user);
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
+        $this->post('/two-factor/verify', ['code' => $this->code($user)]);
+
+        $this->from('/two-factor/setup')->post('/two-factor/recovery-codes')
+            ->assertRedirect(route('password.confirm'));
+        $this->assertTrue($service->attemptRecoveryCode($user, $codes[0]), 'The old codes still work.');
+
+        $this->confirmPassword();
+        $this->post('/two-factor/recovery-codes')
+            ->assertRedirect(route('two-factor.setup'))
+            ->assertSessionHas('recovery_codes');
+    }
+
+    public function test_confirming_the_password_returns_to_the_2fa_page(): void
+    {
+        $user = $this->user(twoFactor: true);
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
+        $this->post('/two-factor/verify', ['code' => $this->code($user)]);
+
+        $this->from('/two-factor/setup')->post('/two-factor/recovery-codes');
+        $this->post('/confirm-password', ['password' => 'password123'])
+            ->assertRedirect('/two-factor/setup')
+            ->assertSessionHas('success', 'Password confirmed. You can continue now.');
+    }
+
+    public function test_changelog_shows_the_1_5_release(): void
+    {
+        $this->get('/changelog')->assertOk()
+            ->assertSee('v1.5.0')
+            ->assertSee('Trusted devices');
     }
 }

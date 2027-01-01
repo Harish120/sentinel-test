@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Models\User;
 use Harryes\SentinelLog\Events\AccountThrottled;
+use Harryes\SentinelLog\Events\DeviceTrusted;
 use Harryes\SentinelLog\Events\GeoFenceBlocked;
 use Harryes\SentinelLog\Events\IpBlocked;
 use Harryes\SentinelLog\Events\LocationLoginDenied;
@@ -77,6 +78,7 @@ class SecurityEventLog
             $event instanceof NewDeviceDetected   => 'Signed in from a new device (' . ($event->log->ip_address ?? 'unknown IP') . ').',
             $event instanceof SessionHijacked     => "Possible session hijacking: {$event->reason}.",
             $event instanceof LocationLoginDenied => "A sign-in from {$event->verification->ip_address} was denied from the email link.",
+            $event instanceof DeviceTrusted       => ($event->device->name ?: 'A device') . ' will skip the 2FA code until ' . $event->device->expires_at->toFormattedDateString() . '.',
             default                               => class_basename($event),
         };
     }

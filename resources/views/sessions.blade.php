@@ -68,4 +68,59 @@
             </form>
         @endif
     </div>
+
+    <div class="card p-4 mt-4">
+        <h2 class="mb-2">Trusted devices</h2>
+        <p class="text-muted" style="font-size:.9rem;">
+            Browsers where you ticked "Remember this device" skip the 2FA code for
+            {{ config('sentinel-log.two_factor.trusted_devices.days') }} days. Changing your password ends
+            the trust everywhere. Remove a device you no longer use, or one you don't recognise.
+        </p>
+
+        <div class="table-responsive">
+            <table class="table table-sm align-middle mb-3" style="font-size:.88rem;">
+                <thead class="table-light">
+                    <tr>
+                        <th>Device</th>
+                        <th>IP</th>
+                        <th>Last used</th>
+                        <th>Trusted until</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @forelse($trustedDevices as $device)
+                        <tr>
+                            <td>
+                                {{ $device->name ?: 'Unknown device' }}
+                                @if($device->is_current)
+                                    <span class="badge bg-success ms-1">This browser</span>
+                                @endif
+                            </td>
+                            <td>{{ $device->ip_address ?? '—' }}</td>
+                            <td>{{ $device->last_used_at?->diffForHumans() ?? 'Not yet' }}</td>
+                            <td>{{ $device->expires_at->toFormattedDateString() }}</td>
+                            <td class="text-end">
+                                <form method="POST" action="{{ route('trusted-devices.destroy', $device->id) }}">
+                                    @csrf
+                                    @method('DELETE')
+                                    <button class="btn btn-sm btn-outline-danger">Stop trusting</button>
+                                </form>
+                            </td>
+                        </tr>
+                    @empty
+                        <tr><td colspan="5" class="text-muted">No trusted devices.</td></tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+
+        @if($trustedDevices->count() > 1)
+            <form method="POST" action="{{ route('trusted-devices.destroy-all') }}">
+                @csrf
+                @method('DELETE')
+                <button class="btn btn-danger">Stop trusting all devices</button>
+            </form>
+        @endif
+    </div>
 @endsection

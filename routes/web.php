@@ -2,6 +2,7 @@
 
 use Harryes\SentinelLog\Services\SessionTrackingService;
 use Harryes\SentinelLog\Services\SsoAuthenticationService;
+use Harryes\SentinelLog\Services\TrustedDeviceService;
 use Harryes\SentinelLog\Services\TwoFactorAuthenticationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -82,12 +83,20 @@ Route::middleware(['auth', 'sentinel-log.geofence', 'sentinel-log.2fa'])->group(
     */
     Route::get('/two-factor/verify', fn () => view('2fa_verify'))->name('two-factor.verify');
 
-    Route::post('/two-factor/verify', function (Request $request, TwoFactorAuthenticationService $twoFactor) {
+    Route::post('/two-factor/verify', function (Request $request, TwoFactorAuthenticationService $twoFactor, TrustedDeviceService $devices) {
         $user = $request->user();
 
         // attempt() checks the code, limits wrong guesses and marks the session
         // as verified for this user only.
         if ($twoFactor->attempt($user, (string) $request->input('code'))) {
+            // "Remember this device": trust() gives this browser its own
+            // HttpOnly cookie, so the next sign-in here skips the challenge
+            // for two_factor.trusted_devices.days (30). Changing the password
+            // or the 2FA secret ends the trust.
+            if ($request->boolean('remember_device')) {
+                $devices->trust($user);
+            }
+
             return redirect()->intended(route('dashboard'));
         }
 
@@ -111,6 +120,8 @@ Route::middleware(['auth', 'sentinel-log.geofence', 'sentinel-log.2fa'])->group(
 
     /*
     | 2FA setup and management
+    | Turning 2FA off and making new recovery codes need a recently confirmed
+    | password, so someone at an unlocked computer can't weaken the account.
     */
     Route::get('/two-factor/setup', fn () => view('2fa_setup'))->name('two-factor.setup');
 
@@ -155,17 +166,18 @@ Route::middleware(['auth', 'sentinel-log.geofence', 'sentinel-log.2fa'])->group(
         return redirect()->route('two-factor.setup')
             ->with('recovery_codes', $twoFactor->generateRecoveryCodes($request->user()))
             ->with('success', 'New recovery codes created. The old ones no longer work.');
-    })->name('two-factor.recovery-codes');
+    })->middleware('password.confirm')->name('two-factor.recovery-codes');
 
-    Route::delete('/two-factor/disable', function (Request $request, TwoFactorAuthenticationService $twoFactor) {
+    Route::delete('/two-factor/disable', function (Request $request, TwoFactorAuthenticationService $twoFactor, TrustedDeviceService $devices) {
         $request->user()->update([
             'two_factor_secret'     => null,
             'two_factor_enabled_at' => null,
         ]);
         $twoFactor->deleteRecoveryCodes($request->user());
+        $devices->revokeAll($request->user());
 
         return redirect()->route('dashboard')->with('success', '2FA disabled.');
-    })->name('2fa.disable');
+    })->middleware('password.confirm')->name('2fa.disable');
 
     /*
     | Password confirmation
@@ -182,8 +194,10 @@ Route::middleware(['auth', 'sentinel-log.geofence', 'sentinel-log.2fa'])->group(
 
         $request->session()->passwordConfirmed();
 
+        // Back to the page the user was on (Active sessions or 2FA settings),
+        // where they can repeat the action.
         return redirect()->intended(route('sessions.index'))
-            ->with('success', 'Password confirmed. You can sign out devices now.');
+            ->with('success', 'Password confirmed. You can continue now.');
     })->middleware('throttle:5,1')->name('password.confirm.store');
 
     /*
@@ -191,8 +205,9 @@ Route::middleware(['auth', 'sentinel-log.geofence', 'sentinel-log.2fa'])->group(
     | The sign-out routes need a recently confirmed password, so someone at an
     | unlocked computer can't sign the owner out of their other devices.
     */
-    Route::get('/sessions', fn (SessionTrackingService $sessions) => view('sessions', [
-        'sessions' => $sessions->activeSessions(auth()->user()),
+    Route::get('/sessions', fn (SessionTrackingService $sessions, TrustedDeviceService $devices) => view('sessions', [
+        'sessions'       => $sessions->activeSessions(auth()->user()),
+        'trustedDevices' => $devices->devices(auth()->user()),
     ]))->name('sessions.index');
 
     Route::delete('/sessions/{reference}', function (string $reference, SessionTrackingService $sessions) {
@@ -206,6 +221,24 @@ Route::middleware(['auth', 'sentinel-log.geofence', 'sentinel-log.2fa'])->group(
 
         return back()->with('success', "Signed out of {$count} other " . str('session')->plural($count) . '.');
     })->middleware('password.confirm')->name('sessions.destroy-others');
+
+    /*
+    | Trusted devices: browsers that skip the 2FA challenge
+    | Removing one makes that browser ask for a code at its next sign-in.
+    | revoke() only matches the signed-in user's own devices.
+    */
+    Route::delete('/trusted-devices/{id}', function (string $id, TrustedDeviceService $devices) {
+        abort_unless($devices->revoke(auth()->user(), $id), 404);
+
+        return back()->with('success', 'That device will be asked for a 2FA code next time.');
+    })->middleware('password.confirm')->name('trusted-devices.destroy');
+
+    Route::delete('/trusted-devices', function (TrustedDeviceService $devices) {
+        $count = $devices->revokeAll(auth()->user());
+
+        return back()->with('success', "Removed {$count} trusted " . str('device')->plural($count)
+            . '. Each will be asked for a 2FA code next time.');
+    })->middleware('password.confirm')->name('trusted-devices.destroy-all');
 
     /*
     | SSO token generation
