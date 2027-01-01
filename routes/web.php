@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Validation\Rules\Password;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /*
@@ -239,6 +240,24 @@ Route::middleware(['auth', 'sentinel-log.geofence', 'sentinel-log.2fa'])->group(
         return back()->with('success', "Removed {$count} trusted " . str('device')->plural($count)
             . '. Each will be asked for a 2FA code next time.');
     })->middleware('password.confirm')->name('trusted-devices.destroy-all');
+
+    /*
+    | Change password (new in SentinelLog 1.6)
+    | Nothing here calls the package. Its middleware notices the new password
+    | after the request: this browser stays signed in, every other session and
+    | "remember me" login is signed out on its next request, the user gets a
+    | "Your password was changed" email, and PasswordChanged is dispatched.
+    */
+    Route::put('/password', function (Request $request) {
+        $request->validate([
+            'current_password' => ['required', 'current_password'],
+            'password'         => ['required', 'confirmed', Password::min(8), 'different:current_password'],
+        ]);
+
+        $request->user()->update(['password' => $request->input('password')]); // the "hashed" cast hashes it
+
+        return back()->with('success', 'Password changed. Your other devices are signed out, and we emailed you about it.');
+    })->middleware('throttle:5,1')->name('password.update');
 
     /*
     | SSO token generation

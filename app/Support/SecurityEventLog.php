@@ -9,6 +9,7 @@ use Harryes\SentinelLog\Events\GeoFenceBlocked;
 use Harryes\SentinelLog\Events\IpBlocked;
 use Harryes\SentinelLog\Events\LocationLoginDenied;
 use Harryes\SentinelLog\Events\NewDeviceDetected;
+use Harryes\SentinelLog\Events\PasswordChanged;
 use Harryes\SentinelLog\Events\RecoveryCodeUsed;
 use Harryes\SentinelLog\Events\SecurityEvent;
 use Harryes\SentinelLog\Events\SessionHijacked;
@@ -70,7 +71,10 @@ class SecurityEventLog
     private function describe(SecurityEvent $event): string
     {
         return match (true) {
-            $event instanceof AccountThrottled    => "{$event->attempts} wrong passwords from {$event->ip}. Sign-ins from that IP are paused.",
+            $event instanceof AccountThrottled    => $event->acrossIps
+                ? "{$event->attempts} wrong passwords from several IPs. New browsers must wait to sign in; yours that signed in before still can."
+                : "{$event->attempts} wrong passwords from {$event->ip}. Sign-ins from that IP are paused.",
+            $event instanceof PasswordChanged     => 'Your password was changed. Every other device was signed out.',
             $event instanceof IpBlocked           => "IP {$event->ip} was blocked.",
             $event instanceof GeoFenceBlocked     => "Blocked a request from {$event->ip} (" . ($event->location['country'] ?? 'unknown country') . ').',
             $event instanceof TwoFactorLockedOut  => "Too many wrong 2FA codes. Locked for {$event->secondsUntilUnlocked} seconds.",

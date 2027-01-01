@@ -3,6 +3,11 @@
 declare(strict_types=1);
 
 return [
+    // Writing the authentication log: `enabled` for all of it, `events` for
+    // login, logout and failed-login entries. These only decide what is
+    // written. Brute force protection, the geo-fence, session tracking and
+    // the other protections have their own switches below and keep working
+    // with logging off.
     'enabled' => env('SENTINEL_LOG_ENABLED', true),
     'events' => [
         'login' => true,
@@ -34,6 +39,12 @@ return [
             'enabled' => env('SENTINEL_LOG_NOTIFY_HIJACKING', true),
             'channels' => ['mail'],
         ],
+        // "Your password was changed": sent when a signed-in user changes
+        // their password, and after a password reset.
+        'password_changed' => [
+            'enabled' => env('SENTINEL_LOG_NOTIFY_PASSWORD_CHANGED', true),
+            'channels' => ['mail'],
+        ],
     ],
     'two_factor' => [
         'enabled'      => env('SENTINEL_LOG_2FA_ENABLED', false),
@@ -46,9 +57,9 @@ return [
         // window passes. Stops brute-forcing the 1,000,000 possible codes.
         'max_attempts'  => env('SENTINEL_LOG_2FA_MAX_ATTEMPTS', 5),
         'decay_minutes' => env('SENTINEL_LOG_2FA_DECAY_MINUTES', 15),
-        // "Remember this device": after a user passes the challenge, the app
-        // can trust that browser (TrustedDeviceService::trust()) so it skips
-        // the challenge for `days`. Nothing is trusted unless your app calls trust().
+        // "Remember this device": after passing 2FA, a user can trust their
+        // browser (TrustedDeviceService::trust()) so it skips the challenge
+        // for `days`. Nothing is trusted unless your app calls trust().
         'trusted_devices' => [
             'enabled' => env('SENTINEL_LOG_2FA_TRUSTED_DEVICES_ENABLED', true),
             'days'    => env('SENTINEL_LOG_2FA_TRUSTED_DEVICES_DAYS', 30),
@@ -56,9 +67,11 @@ return [
     ],
     'sessions' => [
         'enabled' => env('SENTINEL_LOG_SESSIONS_ENABLED', true),
-        // Concurrent sessions per user. Only sessions active within your
-        // session.lifetime count, so expired ones never hold a slot.
-        'max_active' => 3, // this demo allows 3 sessions per user (package default: 5)
+        // The most devices a user can be signed in on at once; null for no
+        // limit. A sign-in over the limit is refused (HTTP 403) until a
+        // session ends or the user signs out elsewhere. Only sessions active
+        // within your session.lifetime count, so expired ones never hold a slot.
+        'max_active' => env('SENTINEL_LOG_MAX_SESSIONS', 3), // this demo allows 3 sessions per user (package default: no limit)
         // Adds the TrackSessionActivity middleware to the `web` group. It
         // refreshes last_activity and enforces revocation ("deny this login").
         // If you disable this, apply the 'sentinel-log.sessions' middleware alias
@@ -74,6 +87,11 @@ return [
         // alerts the user; 'notify' only alerts. Either way it is logged as
         // `hijacking_detected`, once per session.
         'binding_action' => env('SENTINEL_LOG_SESSIONS_BINDING_ACTION', 'logout'),
+        // When a user's password changes, sign out their other sessions and
+        // "remember me" devices. The session that changed it stays signed in.
+        // A password reset ("forgot password") signs out every session.
+        // Sessions are checked by the TrackSessionActivity middleware.
+        'end_on_password_change' => env('SENTINEL_LOG_END_SESSIONS_ON_PASSWORD_CHANGE', true),
     ],
     'brute_force' => [
         'enabled' => env('SENTINEL_LOG_BRUTE_FORCE_ENABLED', true),
@@ -83,11 +101,22 @@ return [
         'threshold' => 5,
         'window' => 15,
         // Failed attempts from one IP across ANY accounts within `window`
-        // minutes before the whole IP is blocked for `block_duration` hours.
-        // Catches password spraying. Kept well above `threshold` so a shared
-        // office or carrier IP is not locked out by a few typos.
+        // minutes before the whole IP is blocked. Catches password spraying.
+        // Kept well above `threshold` so a shared office or carrier IP is not
+        // locked out by a few typos.
         'ip_threshold' => env('SENTINEL_LOG_BRUTE_FORCE_IP_THRESHOLD', 50),
+        // The first block lasts `block_minutes`. Each new block of the same IP
+        // doubles it, up to `block_duration` hours. An IP that stays clean for
+        // `block_duration` hours after a block starts again from the first step.
+        'block_minutes' => env('SENTINEL_LOG_BRUTE_FORCE_BLOCK_MINUTES', 15),
         'block_duration' => 24,
+        // Failed attempts against ONE account from ALL IPs within `window`
+        // minutes. Catches guessing spread across many IPs. The account is
+        // then refused for 1 minute, and each further failure refuses it for
+        // twice as long, up to `account_lock_minutes`. Browsers that have
+        // signed in to the account before can still sign in.
+        'account_threshold' => env('SENTINEL_LOG_BRUTE_FORCE_ACCOUNT_THRESHOLD', 20),
+        'account_lock_minutes' => 15,
         // IPv6 clients usually control a whole /64, so they are counted and
         // blocked per network rather than per address.
         'ipv6_prefix' => 64,
@@ -130,7 +159,7 @@ return [
     'location_verification' => [
         'enabled' => env('SENTINEL_LOG_LOCATION_VERIFICATION_ENABLED', true),
         'channels' => ['mail'],
-        'token_ttl' => 30, // Minutes until the verify/deny links expire
+        'token_ttl' => 1440, // Minutes until the verify/deny links expire (24 hours)
         'redirect_after_verify' => '/',
         'redirect_after_deny' => '/',
     ],

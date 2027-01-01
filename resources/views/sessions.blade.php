@@ -123,4 +123,36 @@
             </form>
         @endif
     </div>
+
+    <div class="card p-4 mt-4" id="change-password">
+        <h2 class="mb-2">Change password <span class="badge bg-success" style="font-size:.6rem;vertical-align:middle;">new in v1.6</span></h2>
+        <p class="text-muted" style="font-size:.9rem;">
+            This browser stays signed in. Every other session above, and any "remember me" login,
+            is signed out on its next request, and you get a "Your password was changed" email.
+        </p>
+
+        @if($errors->hasAny(['current_password', 'password']))
+            <div class="alert alert-danger" style="font-size:.9rem;">
+                {{ $errors->first('current_password') ?: $errors->first('password') }}
+            </div>
+        @endif
+
+        <form method="POST" action="{{ route('password.update') }}" style="max-width:420px;">
+            @csrf
+            @method('PUT')
+            <div class="mb-2">
+                <label class="form-label" for="current_password">Current password</label>
+                <input class="form-control" type="password" id="current_password" name="current_password" autocomplete="current-password" required>
+            </div>
+            <div class="mb-2">
+                <label class="form-label" for="password">New password</label>
+                <input class="form-control" type="password" id="password" name="password" autocomplete="new-password" minlength="8" required>
+            </div>
+            <div class="mb-3">
+                <label class="form-label" for="password_confirmation">Repeat new password</label>
+                <input class="form-control" type="password" id="password_confirmation" name="password_confirmation" autocomplete="new-password" minlength="8" required>
+            </div>
+            <button class="btn btn-primary">Change password</button>
+        </form>
+    </div>
 @endsection

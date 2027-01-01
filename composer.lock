@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "1fe4c0eed53e0cfad32c2f370103d27f",
+    "content-hash": "0c2bc5204324ca707381391237846991",
     "packages": [
         {
             "name": "brick/math",
@@ -1076,16 +1076,16 @@
         },
         {
             "name": "harryes/laravel-sentinellog",
-            "version": "v1.5.0",
+            "version": "v1.6.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/Harish120/laravel-sentinellog.git",
-                "reference": "0f1a31bdbbd431f2543e0b1d2f673730d941fe7a"
+                "reference": "b31b53e5cb404fd8ea55dc88aeb78eecbb2d5fd7"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/Harish120/laravel-sentinellog/zipball/0f1a31bdbbd431f2543e0b1d2f673730d941fe7a",
-                "reference": "0f1a31bdbbd431f2543e0b1d2f673730d941fe7a",
+                "url": "https://api.github.com/repos/Harish120/laravel-sentinellog/zipball/b31b53e5cb404fd8ea55dc88aeb78eecbb2d5fd7",
+                "reference": "b31b53e5cb404fd8ea55dc88aeb78eecbb2d5fd7",
                 "shasum": ""
             },
             "require": {
@@ -1129,22 +1129,30 @@
                     "email": "pantharish120@gmail.com"
                 }
             ],
-            "description": "A vigilant authentication logging and security package for Laravel 10-13 (PHP 8.2–8.5).",
-            "homepage": "https://github.com/harryes/laravel-sentinellog",
+            "description": "One package for Laravel login security: login logs, alerts, brute-force and IP blocking, 2FA, trusted devices and session protection (Laravel 10-13, PHP 8.2-8.5).",
+            "homepage": "https://github.com/Harish120/laravel-sentinellog",
             "keywords": [
+                "2fa",
+                "Audit",
                 "Authentication",
+                "brute-force",
+                "device",
                 "laravel",
                 "laravel-package",
                 "log",
+                "login",
                 "security",
-                "sentinel"
+                "sentinel",
+                "session",
+                "totp",
+                "two-factor"
             ],
             "support": {
                 "issues": "https://github.com/Harish120/laravel-sentinellog/issues",
-                "source": "https://github.com/Harish120/laravel-sentinellog/tree/v1.5.0"
+                "source": "https://github.com/Harish120/laravel-sentinellog/tree/v1.6.0"
             },
-            "time": "2027-01-01T04:12:20+00:00",
-            "published-time": "2027-01-01T04:16:06+00:00"
+            "time": "2027-01-01T12:34:31+00:00",
+            "published-time": "2027-01-01T12:49:21+00:00"
         },
         {
             "name": "laravel/framework",
