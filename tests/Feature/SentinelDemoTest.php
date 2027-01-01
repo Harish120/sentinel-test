@@ -5,10 +5,13 @@ namespace Tests\Feature;
 use App\Models\User;
 use Harryes\SentinelLog\Models\SentinelSession;
 use Harryes\SentinelLog\Models\TrustedDevice;
+use Harryes\SentinelLog\Notifications\PasswordChangedAlert;
 use Harryes\SentinelLog\Services\TrustedDeviceService;
 use Harryes\SentinelLog\Services\TwoFactorAuthenticationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Notification;
 use Tests\TestCase;
 
 class SentinelDemoTest extends TestCase
@@ -571,10 +574,84 @@ class SentinelDemoTest extends TestCase
             ->assertSessionHas('success', 'Password confirmed. You can continue now.');
     }
 
-    public function test_changelog_shows_the_1_5_release(): void
+    public function test_changelog_shows_the_1_6_release(): void
     {
         $this->get('/changelog')->assertOk()
-            ->assertSee('v1.5.0')
-            ->assertSee('Trusted devices');
+            ->assertSee('v1.6.0')
+            ->assertSee('A password change signs out every other device')
+            ->assertSee('v1.5.0');
+    }
+
+    public function test_sessions_page_has_a_change_password_form(): void
+    {
+        $this->user();
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
+
+        $this->get('/sessions')->assertOk()
+            ->assertSee('Change password')
+            ->assertSee('Current password');
+    }
+
+    public function test_changing_the_password_signs_out_other_devices_and_sends_an_email(): void
+    {
+        Notification::fake();
+        $user = $this->user();
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
+        $this->otherDevice($user);
+
+        $this->from('/sessions')->put('/password', [
+            'current_password'      => 'password123',
+            'password'              => 'a-new-password-456',
+            'password_confirmation' => 'a-new-password-456',
+        ])->assertRedirect('/sessions')->assertSessionHas('success');
+
+        $this->assertTrue(Hash::check('a-new-password-456', $user->fresh()->password));
+        $this->assertSame(1, SentinelSession::where('authenticatable_id', $user->id)->count());
+        Notification::assertSentToTimes($user, PasswordChangedAlert::class, 1);
+
+        // This browser stays signed in, and the change is listed as a security event.
+        $this->get('/dashboard')->assertOk()->assertSee('Your password was changed.');
+    }
+
+    public function test_changing_the_password_needs_the_current_one(): void
+    {
+        Notification::fake();
+        $user = $this->user();
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
+
+        $this->from('/sessions')->put('/password', [
+            'current_password'      => 'wrong-password',
+            'password'              => 'a-new-password-456',
+            'password_confirmation' => 'a-new-password-456',
+        ])->assertRedirect('/sessions')->assertSessionHasErrors('current_password');
+
+        $this->assertTrue(Hash::check('password123', $user->fresh()->password));
+        Notification::assertNothingSentTo($user, PasswordChangedAlert::class);
+    }
+
+    public function test_the_new_password_must_differ_and_be_confirmed(): void
+    {
+        $user = $this->user();
+        $this->post('/login', ['email' => 'test@example.com', 'password' => 'password123']);
+
+        $this->from('/sessions')->put('/password', [
+            'current_password'      => 'password123',
+            'password'              => 'password123',
+            'password_confirmation' => 'password123',
+        ])->assertSessionHasErrors('password');
+
+        $this->from('/sessions')->put('/password', [
+            'current_password'      => 'password123',
+            'password'              => 'a-new-password-456',
+            'password_confirmation' => 'something-else-789',
+        ])->assertSessionHasErrors('password');
+
+        $this->assertTrue(Hash::check('password123', $user->fresh()->password));
+    }
+
+    public function test_changing_the_password_needs_a_signed_in_user(): void
+    {
+        $this->put('/password', ['current_password' => 'x', 'password' => 'y', 'password_confirmation' => 'y'])
+            ->assertRedirect('/login');
     }
 }

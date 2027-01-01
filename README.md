@@ -10,7 +10,7 @@ It exercises every major feature so you can see real behaviour rather than readi
 | Feature | Where to see it |
 |---------|----------------|
 | Login / logout event logging | Dashboard → Recent Authentication Logs |
-| Brute-force protection | Login page: after 5 wrong passwords for one account, that account is throttled from your IP (HTTP 429) |
+| Brute-force protection | Login page: after 5 wrong passwords for one account, that account is throttled from your IP (HTTP 429). After 20 from any IPs, new browsers wait to sign in; browsers that signed in before still can |
 | Device recognition (HttpOnly cookie) | Dashboard → Current Device panel |
 | Location verification (verify / deny email links) | Triggered on first login from a new city |
 | Two-factor authentication (TOTP) | Dashboard → Setup 2FA |
@@ -21,6 +21,7 @@ It exercises every major feature so you can see real behaviour rather than readi
 | Geo-fencing | Enable via `SENTINEL_LOG_GEO_FENCING_ENABLED=true` |
 | Session hijacking detection | Automatic: a session cookie used from another browser is logged out |
 | Active sessions (sign out other devices) | Dashboard → Active Sessions (asks for your password before signing out) |
+| Password change signs out other devices *(new in v1.6)* | Active Sessions → Change password: this browser stays signed in, every other one is signed out, and you get an email |
 | Session limit (3 per user in this demo) | Sign in from a 4th browser: the login form explains why it's refused |
 | Security events | Dashboard → Recent Security Events |
 | Daily cleanup | `routes/console.php` |
@@ -63,7 +64,7 @@ Default demo credentials (see `database/seeders/DatabaseSeeder.php`):
 ## Package version
 
 ```json
-"harryes/laravel-sentinellog": "^1.5"
+"harryes/laravel-sentinellog": "^1.6"
 ```
 
 ---
@@ -124,6 +125,9 @@ The package's migrations create these tables:
 | `sentinel_trusted_devices` | Browsers that skip the 2FA challenge (tokens stored as hashes) *(new in v1.5)* |
 | Users table columns | `two_factor_secret` (TEXT), `two_factor_enabled_at` |
 
+Upgrading to v1.6, `php artisan migrate` also replaces the session IDs stored in these tables
+with keyed hashes, and adds indexes for the daily cleanup. Signed-in users stay signed in.
+
 ### 3. Middleware
 
 The package registers its middleware aliases unconditionally. Add them to any route group;
@@ -145,6 +149,10 @@ Route::get('/two-factor/setup',  ...)->name('two-factor.setup');
 The middleware never redirects a page to itself, and lets through routes whose names start
 with `two-factor.verify.` (like `two-factor.verify.code`), so the verify pages can live inside
 the protected group.
+
+The session middleware (`TrackSessionActivity`) needs no setup: the package adds it to the `web`
+and `api` groups itself. It signs out revoked sessions, stolen session cookies and, since v1.6,
+every other device after a password change.
 
 ### 4. Two-factor verify route
 
@@ -287,7 +295,37 @@ Route::delete('/trusted-devices', function (TrustedDeviceService $devices) {
 `is_current`. `revoke()` only matches the signed-in user's own devices. The demo also calls
 `revokeAll()` when the user turns 2FA off.
 
-### 8. Security events *(new in v1.4)*
+### 8. Password change *(new in v1.6)*
+
+Change the password the usual way. The package notices it after the request, so nothing extra
+is needed in the route (`routes/web.php`, `password.update`):
+
+```php
+Route::put('/password', function (Request $request) {
+    $request->validate([
+        'current_password' => ['required', 'current_password'],
+        'password'         => ['required', 'confirmed', Password::min(8), 'different:current_password'],
+    ]);
+
+    $request->user()->update(['password' => $request->input('password')]);
+
+    return back()->with('success', 'Password changed.');
+})->middleware(['auth', 'throttle:5,1']);
+```
+
+What happens next:
+
+- this browser stays signed in;
+- every other session and "remember me" login is signed out on its next request;
+- the user gets a "Your password was changed" email (`notifications.password_changed`);
+- `PasswordChanged` is dispatched, and `password_changed` is written to the log.
+
+A password reset signs out every session. Laravel's `Auth::logoutOtherDevices()` signs out the
+other devices without an email. For a password changed outside a web request (an admin panel,
+a console command), call `app(SessionTrackingService::class)->passwordChanged($user)`.
+Turn the sign-out off with `SENTINEL_LOG_END_SESSIONS_ON_PASSWORD_CHANGE=false`.
+
+### 9. Security events *(new in v1.4)*
 
 Every event implements `Harryes\SentinelLog\Events\SecurityEvent`, so one listener receives
 them all. This demo registers one in `AppServiceProvider`:
@@ -301,7 +339,7 @@ dashboard. In a real app you might post to Slack, page someone, or open a ticket
 
 | Event | When |
 |-------|------|
-| `AccountThrottled` | An account hits the wrong-password limit from one IP |
+| `AccountThrottled` | An account hits the wrong-password limit from one IP, or from many IPs (`acrossIps`) |
 | `IpBlocked` | An IP is blocked for trying many accounts |
 | `GeoFenceBlocked` | A request comes from a country that isn't allowed |
 | `TwoFactorLockedOut` | Too many wrong 2FA codes |
@@ -310,8 +348,9 @@ dashboard. In a real app you might post to Slack, page someone, or open a ticket
 | `SessionHijacked` | A session cookie is used from another browser |
 | `LocationLoginDenied` | The user clicks "this wasn't me" in a location email |
 | `DeviceTrusted` | A user ticks "Remember this device" and the browser is trusted |
+| `PasswordChanged` | The password was changed; other devices are signed out *(new in v1.6)* |
 
-### 9. Scheduler: daily cleanup
+### 10. Scheduler: daily cleanup
 
 Add to `routes/console.php`:
 
@@ -322,12 +361,19 @@ Schedule::command('sentinel-log:prune')->daily();
 It removes old authentication logs, expired location checks, IP blocks, stale sessions, SSO tokens
 and expired trusted devices.
 
-### 10. Key config options (`config/sentinel-log.php`)
+### 11. Key config options (`config/sentinel-log.php`)
 
 ```php
-// This demo allows 3 sessions per user (package default: 5).
+// This demo allows 3 sessions per user (package default since v1.6: no limit).
 'sessions' => [
-    'max_active' => 3,
+    'max_active'             => env('SENTINEL_LOG_MAX_SESSIONS', 3),
+    'end_on_password_change' => env('SENTINEL_LOG_END_SESSIONS_ON_PASSWORD_CHANGE', true),
+],
+
+'brute_force' => [
+    'threshold'         => 5,  // wrong passwords for one account from one IP
+    'account_threshold' => env('SENTINEL_LOG_BRUTE_FORCE_ACCOUNT_THRESHOLD', 20), // from any IPs
+    'block_minutes'     => env('SENTINEL_LOG_BRUTE_FORCE_BLOCK_MINUTES', 15),     // first IP block, doubles after
 ],
 
 'two_factor' => [
@@ -347,11 +393,11 @@ and expired trusted devices.
 
 'location_verification' => [
     'enabled'   => env('SENTINEL_LOG_LOCATION_VERIFICATION_ENABLED', true),
-    'token_ttl' => 30, // minutes until verify/deny links expire
+    'token_ttl' => 1440, // minutes until verify/deny links expire (24 hours)
 ],
 ```
 
-### 11. Customising location verification views (optional)
+### 12. Customising location verification views (optional)
 
 The package serves its own Blade views for the verify/deny confirmation pages — no
 publishing required. If you want to customise them:
@@ -375,16 +421,21 @@ Views are published to `resources/views/sentinel-log/location/`.
 | `SENTINEL_LOG_2FA_TRUSTED_DEVICES_DAYS` | `30` | Days a trusted browser skips 2FA |
 | `SENTINEL_LOG_NOTIFY_NEW_DEVICE` | `true` | Email on new device login |
 | `SENTINEL_LOG_NOTIFY_FAILED_ATTEMPT` | `true` | Email after repeated failures |
+| `SENTINEL_LOG_NOTIFY_PASSWORD_CHANGED` | `true` | Email when the password changes *(v1.6)* |
 | `SENTINEL_LOG_BRUTE_FORCE_ENABLED` | `true` | Throttle repeated failed logins |
 | `SENTINEL_LOG_BRUTE_FORCE_IP_THRESHOLD` | `50` | Failures from one IP before the whole IP is blocked |
+| `SENTINEL_LOG_BRUTE_FORCE_BLOCK_MINUTES` | `15` | First IP block; each new block doubles *(v1.6)* |
+| `SENTINEL_LOG_BRUTE_FORCE_ACCOUNT_THRESHOLD` | `20` | Failures against one account from any IPs before it is locked *(v1.6)* |
 | `SENTINEL_LOG_GEO_FENCING_ENABLED` | `false` | Block logins outside allowed countries |
 | `SENTINEL_LOG_GEO_FENCING_ALLOWED_COUNTRIES` | `United States,Canada` | Comma-separated list |
-| `SENTINEL_LOG_GEO_PROVIDER_URL` | `https://ipwho.is` | Geolocation API base URL |
+| `SENTINEL_LOG_GEO_PROVIDER_URL` | `https://ipwho.is` | Geolocation API base URL; empty turns lookups off |
 | `SENTINEL_LOG_LOCATION_VERIFICATION_ENABLED` | `true` | Send verify/deny emails on new location |
 | `SENTINEL_LOG_SSO_ENABLED` | `false` | Log SSO logins as `sso_login` |
 | `SENTINEL_LOG_SSO_CLIENT_ID` | `default_client` | Client ID SSO tokens are issued for |
 | `SENTINEL_LOG_SSO_TOKEN_TTL_MINUTES` | `5` | Minutes an SSO token stays valid |
 | `SENTINEL_LOG_SESSIONS_ENABLED` | `true` | Track and limit active sessions |
+| `SENTINEL_LOG_MAX_SESSIONS` | `3` in this demo (package: no limit) | Most devices signed in at once *(v1.6)* |
+| `SENTINEL_LOG_END_SESSIONS_ON_PASSWORD_CHANGE` | `true` | Sign out other devices after a password change *(v1.6)* |
 | `SENTINEL_LOG_PRUNE_DAYS` | `30` | Days of authentication logs to keep |
 
 ---

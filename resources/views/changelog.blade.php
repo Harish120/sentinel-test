@@ -8,17 +8,69 @@
 <div class="card p-4 mb-4">
     <div class="d-flex align-items-center justify-content-between mb-1">
         <h2 class="mb-0">harryes/laravel-sentinellog</h2>
-        <span class="badge bg-primary fs-6">v1.5.0</span>
+        <span class="badge bg-primary fs-6">v1.6.0</span>
     </div>
     <p class="text-muted mb-0">Upgrade notes across all releases</p>
 </div>
 
 {{-- ══════════════════════════════════════════════════════════════════════ --}}
-{{-- v1.5.0, v1.4.0, v1.3.0 and v1.2.0                                      --}}
+{{-- v1.6.0, v1.5.0, v1.4.0, v1.3.0 and v1.2.0                              --}}
 {{-- ══════════════════════════════════════════════════════════════════════ --}}
 <div class="card p-4 mb-3 border-primary">
     <h5 class="fw-bold mb-3">
-        <span class="badge bg-primary me-2">v1.5.0</span>
+        <span class="badge bg-primary me-2">v1.6.0</span>
+        Password changes, smarter throttling and safer sessions
+    </h5>
+    <div class="mb-3">
+        <h6 class="fw-semibold"><span class="badge bg-danger me-1">SECURITY</span> A password change signs out every other device</h6>
+        <p class="mb-0 text-muted" style="font-size:.9rem;">
+            Change your password under Active Sessions: this browser stays signed in, every other session
+            and "remember me" login is signed out, and you get a "Your password was changed" email.
+            A password reset signs out all of them.
+        </p>
+    </div>
+    <div class="mb-3">
+        <h6 class="fw-semibold"><span class="badge bg-danger me-1">SECURITY</span> Guessing from many IPs is limited</h6>
+        <p class="mb-0 text-muted" style="font-size:.9rem;">
+            After 20 wrong passwords for one account from any IPs, new browsers have to wait before signing
+            in. Browsers that signed in before are never locked, so an attacker can't lock you out. IP blocks
+            now start at 15 minutes and double each time, instead of lasting a day at once.
+        </p>
+    </div>
+    <div class="mb-3">
+        <h6 class="fw-semibold"><span class="badge bg-danger me-1">SECURITY</span> Session IDs are no longer stored</h6>
+        <p class="mb-0 text-muted" style="font-size:.9rem;">
+            The package keeps only a keyed hash of each session ID, so a leaked database or backup can't be
+            used to take over a session. <code>php artisan migrate</code> converts existing rows, and signed-in
+            users stay signed in.
+        </p>
+    </div>
+    <div class="mb-3">
+        <h6 class="fw-semibold"><span class="badge bg-warning text-dark me-1">CHANGED</span> Links in location emails last 24 hours</h6>
+        <p class="mb-0 text-muted" style="font-size:.9rem;">
+            The "this was me" and "deny this login" links used to expire after 30 minutes. Times in every
+            email now show their timezone, and authenticator apps show this app's name.
+        </p>
+    </div>
+    <div class="mb-3">
+        <h6 class="fw-semibold"><span class="badge bg-warning text-dark me-1">CHANGED</span> No session limit by default</h6>
+        <p class="mb-0 text-muted" style="font-size:.9rem;">
+            The package no longer caps how many devices can be signed in. This demo keeps a limit of 3 so you
+            can see it work; set <code>SENTINEL_LOG_MAX_SESSIONS</code> to change it.
+        </p>
+    </div>
+    <div class="mb-0">
+        <h6 class="fw-semibold"><span class="badge bg-info text-dark me-1">DEMO</span> Change password page</h6>
+        <p class="mb-0 text-muted" style="font-size:.9rem;">
+            Active Sessions has a Change password form, and Recent Security Events shows
+            <code>PasswordChanged</code>.
+        </p>
+    </div>
+</div>
+
+<div class="card p-4 mb-3">
+    <h5 class="fw-bold mb-3">
+        <span class="badge bg-secondary me-2">v1.5.0</span>
         Trusted devices and sign-out fixes
     </h5>
     <div class="mb-3">
